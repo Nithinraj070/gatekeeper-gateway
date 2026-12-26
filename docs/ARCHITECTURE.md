@@ -1,0 +1,52 @@
+# Architecture and engineering decisions
+
+## Request flow
+
+1. Assign a cryptographically random request ID and apply the shared per-IP
+   edge token bucket before handling route authentication. Invalid requests
+   still consume edge tokens.
+2. Reject ambiguous paths, unsupported proxy-form targets and malformed queries.
+   Select the longest matching path segment prefix. No arbitrary destination
+   is constructed from request input.
+3. Enforce the configured method set, reject upgrades and compare the required
+   X-Api-Key hash. Then spend the selected route's per-IP token.
+4. Acquire a global nonblocking concurrency slot. Validate and buffer the
+   bounded input body; oversized requests are rejected before upstream writes.
+5. Start a route deadline and forward to the fixed upstream through Go's
+   standard-library ReverseProxy. Rebuild ordinary forwarding headers and
+   remove gateway credentials. Keep normal application auth headers.
+6. Record status and duration when a request finishes. A single process-local
+   counter set drives both the Prometheus exposition and embedded dashboard.
+
+## Design choices
+
+- **Fixed JSON configuration:** explicit routes reduce destination ambiguity and
+  make tests reproducible. Changes require restart; hot reload is deferred.
+- **Token bucket:** refill with elapsed time and cap at burst. A mutex serializes
+  a limiter's state. The map has a hard client cap and only fully refilled idle
+  buckets are evictable. If capacity is exhausted, unknown clients are refused.
+- **Fail closed:** missing configured key prevents startup; invalid authentication
+  never reaches upstream. Untrusted server TLS certificates are rejected.
+- **No automatic retries:** HTTP failures are not evidence that a mutation did
+  not take place. The gateway never replays a side-effecting operation itself.
+- **Resource limits:** combined configured body allowance is bounded. The actual
+  process will allocate more than raw body size (HTTP buffers, Go runtime, logs).
+  Long-lived responses share admitted slots until complete.
+- **Metrics:** atomic counters and bounded static route labels avoid high-cardinality
+  metrics and retain no request content. Concurrent observations can be slightly
+  out of phase; the dashboard shows approximate process-local totals, not a
+  transactional analytics store.
+- **Control plane:** separate loopback-only listener with no external assets,
+  no config mutation, and a loopback Host check. This is isolation for local
+  evaluation, not identity-based administrative authorization.
+- **Deployment:** Linux binaries and HTTP behavior verified locally; Windows
+  binaries cross-built. CI defines Linux/Windows checks and container builds.
+  See the security and verification documents for precise boundaries.
+
+## Scope
+
+This project deliberately supports configured HTTP(S) reverse proxying, not
+universal protocol proxying. The intent is a small, understandable codebase
+which shows how routing, admission control, authentication, deadlines and
+observability fit together. A production installation requires threat modeling,
+load testing, TLS termination and application-level authorization.

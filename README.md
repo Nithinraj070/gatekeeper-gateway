@@ -3,7 +3,7 @@
 A focused, dependency-free Go HTTP API gateway with explicit route policies,
 bounded resource usage and explainable request outcomes.
 
-**Status:** v0.1 candidate. This is a working, tested prototype, not a production
+**Status:** v0.1.0 evaluation release. This is a working, tested prototype, not a production
 security appliance. It is unrelated to the OPA Gatekeeper project.
 
 ## What it does
@@ -165,4 +165,4 @@ for the actual recorded checks and limitations.
 - Optional upstream health/circuit breaker policies and per-route concurrency.
 
 Contributions should include tests, documentation and a clearly defined threat
-model. See [CONTRIBUTING.md](CONTRIBUTING.md). MIT-licensed.
+model. See [CONTRIBUTING.md](CONTRIBUTING.md) and the [architecture decisions](docs/ARCHITECTURE.md). MIT-licensed; see [third-party notices](THIRD_PARTY_NOTICES.md).
