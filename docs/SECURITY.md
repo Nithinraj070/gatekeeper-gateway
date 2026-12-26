@@ -10,15 +10,15 @@ for a public service.
 |---|---|---|
 | Arbitrary forwarding destinations | Administrator-configured HTTP(S) upstreams, absolute-form requests and CONNECT rejected; environment proxy ignored | A malicious administrator or compromised config can choose harmful destinations |
 | Spoofed network identity | Client socket IP; incoming X-Forwarded-* and Forwarded identity claims discarded before reconstruction | Shared IPs, edge proxy identity, distributed abuse |
-| Unauthorized route access | Required environment secret, constant-time hash comparison, duplicate key headers rejected | Secret theft, shared identity, missing per-user authorization |
+| Unauthorized route access | Required environment secret, constant-time hash comparison, duplicate key headers rejected | Secret theft, shared identity, missing per-user authorization; rotation requires restart |
 | Unbounded request state | Body/concurrency limits, bounded per-client buckets, server/header/deadline limits | Upstream response volume, resource contention, real DDoS, memory overhead |
 | Secret exposure in gateway logs | Route labels and status only, no URLs, bodies, headers, or upstream error text | Upstream/application logs and response content are outside control |
 | Path ambiguity | Conservative path validation and segment-aware matching | Upstream-specific interpretation still needs integration tests |
 
 ## Operating assumptions
 
-- Keep the public listener loopback during development. A production edge must
-  terminate TLS securely, restrict access to the gateway and upstreams, and
+- Keep the public listener loopback during development. For external deployment use the optional certificate-backed TLS listener or an
+  edge that terminates TLS securely, restrict access to the gateway and upstreams, and
   handle infrastructure-level denial of service.
 - Admin endpoints are unauthenticated but bound to loopback only. A loopback Host check rejects common DNS-rebinding attempts; this is not authentication. Local users
   or processes can access them. Do not use a tunnel or reverse proxy to expose
@@ -32,6 +32,7 @@ for a public service.
 - Review access control for overlapping routes and especially for backends that
   normalize HTTP paths differently. Upstream Host, redirects, cookies, and
   application authorization are outside this gateway's policy scope.
+- Active health checks use independent read-only GET requests to configured paths; never configure a mutating health endpoint. The optional circuit breaker only affects subsequent admission, not retries of the current request.
 - This project does not inspect payloads for malicious content or provide
   complete HTTP protocol translation. Upgrade tunneling is intentionally absent.
 - After timeouts, an upstream may already have performed side effects. A 504

@@ -11,11 +11,13 @@ import (
 
 func main() {
 	listen := flag.String("listen", "127.0.0.1:8081", "listen address")
+	name := flag.String("name", "demo", "instance label")
 	flag.Parse()
 	mux := http.NewServeMux()
+	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusNoContent) })
 	mux.HandleFunc("GET /hello", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
-		json.NewEncoder(w).Encode(map[string]string{"message": "hello from the upstream service", "request_id": r.Header.Get("X-Request-ID")})
+		json.NewEncoder(w).Encode(map[string]string{"message": "hello from the upstream service", "instance": *name, "request_id": r.Header.Get("X-Request-ID"), "forwarded_proto": r.Header.Get("X-Forwarded-Proto")})
 	})
 	mux.HandleFunc("POST /echo", func(w http.ResponseWriter, r *http.Request) {
 		b, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 1<<20))

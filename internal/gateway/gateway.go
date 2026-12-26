@@ -20,28 +20,32 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
 type Route struct {
-	config      RouteConfig
-	timeout     time.Duration
-	key         [sha256.Size]byte
-	requiresKey bool
-	limiter     *limiter
-	proxy       *httputil.ReverseProxy
-	metric      metric
+	config   RouteConfig
+	timeout  time.Duration
+	keys     [][sha256.Size]byte
+	limiter  *limiter
+	pool     pool
+	inflight chan struct{}
+	metric   metric
 }
 
 type Gateway struct {
-	config    Config
-	routes    []*Route
-	edge      *limiter
-	inflight  chan struct{}
-	unmatched metric
-	logger    *slog.Logger
-	transport *http.Transport
-	started   time.Time
+	config       Config
+	routes       []*Route
+	edge         *limiter
+	inflight     chan struct{}
+	unmatched    metric
+	logger       *slog.Logger
+	transport    *http.Transport
+	started      time.Time
+	healthOnce   sync.Once
+	healthCancel context.CancelFunc
+	healthWG     sync.WaitGroup
 }
 
 func New(c Config, logger *slog.Logger) (*Gateway, error) {
@@ -63,54 +67,64 @@ func New(c Config, logger *slog.Logger) (*Gateway, error) {
 	g := &Gateway{config: c, edge: newLimiter(c.EdgeRate, c.MaxClients), inflight: make(chan struct{}, c.MaxInFlight), logger: logger, transport: transport, started: time.Now()}
 	for _, rc := range c.Routes {
 		rc.Methods = append([]string(nil), rc.Methods...)
-		target, _ := url.Parse(rc.Upstream)
 		timeout, _ := time.ParseDuration(rc.Timeout)
 		rt := &Route{config: rc, timeout: timeout, limiter: newLimiter(rc.Rate, c.MaxClients)}
-		if rc.APIKeyEnv != "" {
-			secret, ok := os.LookupEnv(rc.APIKeyEnv)
-			if !ok || len(secret) < 16 || strings.TrimSpace(secret) != secret {
-				return nil, fmt.Errorf("route %s: %s must contain a secret of at least 16 characters", rc.Name, rc.APIKeyEnv)
-			}
-			rt.requiresKey = true
-			rt.key = sha256.Sum256([]byte(secret))
+		if rc.MaxInFlight > 0 {
+			rt.inflight = make(chan struct{}, rc.MaxInFlight)
 		}
-		rt.proxy = &httputil.ReverseProxy{
-			Transport: transport,
-			Rewrite: func(p *httputil.ProxyRequest) {
-				if rc.StripPrefix && rc.Prefix != "/" {
-					p.Out.URL.Path = strings.TrimPrefix(p.Out.URL.Path, rc.Prefix)
-					if p.Out.URL.Path == "" {
-						p.Out.URL.Path = "/"
+		for _, env := range rc.secretNames() {
+			secret, ok := os.LookupEnv(env)
+			if !ok || len(secret) < 16 || strings.TrimSpace(secret) != secret {
+				return nil, fmt.Errorf("route %s: %s must contain a secret of at least 16 characters", rc.Name, env)
+			}
+			rt.keys = append(rt.keys, sha256.Sum256([]byte(secret)))
+		}
+		for _, address := range rc.targets() {
+			target, _ := url.Parse(address)
+			ep := &endpoint{target: target, healthy: rc.Health == nil}
+			if rc.Breaker != nil {
+				ep.threshold = rc.Breaker.FailureThreshold
+				ep.cooldown, _ = time.ParseDuration(rc.Breaker.Cooldown)
+			}
+			ep.proxy = &httputil.ReverseProxy{
+				Transport: transport,
+				Rewrite: func(p *httputil.ProxyRequest) {
+					if rc.StripPrefix && rc.Prefix != "/" {
+						p.Out.URL.Path = strings.TrimPrefix(p.Out.URL.Path, rc.Prefix)
+						if p.Out.URL.Path == "" {
+							p.Out.URL.Path = "/"
+						}
+						p.Out.URL.RawPath = ""
 					}
-					p.Out.URL.RawPath = ""
-				}
-				p.SetURL(target)
-				for h := range p.Out.Header {
-					if strings.HasPrefix(strings.ToLower(h), "x-forwarded-") {
+					p.SetURL(target)
+					for h := range p.Out.Header {
+						if strings.HasPrefix(strings.ToLower(h), "x-forwarded-") {
+							p.Out.Header.Del(h)
+						}
+					}
+					p.SetXForwarded()
+					for _, h := range []string{"X-Api-Key", "Proxy-Authorization", "Forwarded", "X-Original-URL", "X-Rewrite-URL", "X-Real-IP"} {
 						p.Out.Header.Del(h)
 					}
-				}
-				p.SetXForwarded()
-				for _, h := range []string{"X-Api-Key", "Proxy-Authorization", "Forwarded", "X-Original-URL", "X-Rewrite-URL", "X-Real-IP"} {
-					p.Out.Header.Del(h)
-				}
-				p.Out.Header.Set("X-Request-ID", requestID(p.In.Context()))
-				p.Out.Trailer = nil
-				p.Out.Header.Del("Trailer")
-			},
-			ModifyResponse: func(resp *http.Response) error {
-				resp.Header.Del("X-Request-ID")
-				resp.Header.Del("X-Api-Key")
-				return nil
-			},
-			ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
-				status := http.StatusBadGateway
-				if errors.Is(err, context.DeadlineExceeded) || errors.Is(r.Context().Err(), context.DeadlineExceeded) {
-					status = http.StatusGatewayTimeout
-				}
-				writeError(w, status, requestID(r.Context()))
-			},
-			ErrorLog: slog.NewLogLogger(slog.NewJSONHandler(io.Discard, nil), slog.LevelError),
+					p.Out.Header.Set("X-Request-ID", requestID(p.In.Context()))
+					p.Out.Trailer = nil
+					p.Out.Header.Del("Trailer")
+				},
+				ModifyResponse: func(resp *http.Response) error {
+					resp.Header.Del("X-Request-ID")
+					resp.Header.Del("X-Api-Key")
+					return nil
+				},
+				ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
+					status := http.StatusBadGateway
+					if errors.Is(err, context.DeadlineExceeded) || errors.Is(r.Context().Err(), context.DeadlineExceeded) {
+						status = http.StatusGatewayTimeout
+					}
+					writeError(w, status, requestID(r.Context()))
+				},
+				ErrorLog: slog.NewLogLogger(slog.NewJSONHandler(io.Discard, nil), slog.LevelError),
+			}
+			rt.pool.endpoints = append(rt.pool.endpoints, ep)
 		}
 		g.routes = append(g.routes, rt)
 	}
@@ -118,7 +132,14 @@ func New(c Config, logger *slog.Logger) (*Gateway, error) {
 	return g, nil
 }
 
-func (g *Gateway) Close() { g.transport.CloseIdleConnections() }
+// Close follows shutdown of request serving and StartHealthChecks.
+func (g *Gateway) Close() {
+	if g.healthCancel != nil {
+		g.healthCancel()
+		g.healthWG.Wait()
+	}
+	g.transport.CloseIdleConnections()
+}
 
 type idKey struct{}
 
@@ -220,14 +241,18 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		writeError(rw, http.StatusMethodNotAllowed, id)
 		return
 	}
-	if route.requiresKey {
+	if len(route.keys) > 0 {
 		keys := r.Header.Values("X-Api-Key")
 		if len(keys) != 1 {
 			writeError(rw, http.StatusUnauthorized, id)
 			return
 		}
 		hash := sha256.Sum256([]byte(keys[0]))
-		if subtle.ConstantTimeCompare(hash[:], route.key[:]) != 1 {
+		matched := 0
+		for _, key := range route.keys {
+			matched |= subtle.ConstantTimeCompare(hash[:], key[:])
+		}
+		if matched != 1 {
 			writeError(rw, http.StatusUnauthorized, id)
 			return
 		}
@@ -235,6 +260,16 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if ok, retry := route.limiter.allow(ip, time.Now()); !ok {
 		rateError(rw, retry, id)
 		return
+	}
+	if route.inflight != nil {
+		select {
+		case route.inflight <- struct{}{}:
+			defer func() { <-route.inflight }()
+		default:
+			rw.Header().Set("Retry-After", "1")
+			writeError(rw, http.StatusServiceUnavailable, id)
+			return
+		}
 	}
 	select {
 	case g.inflight <- struct{}{}:
@@ -272,7 +307,16 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), route.timeout)
 	defer cancel()
-	route.proxy.ServeHTTP(rw, r.WithContext(ctx))
+	l, ok := route.pool.choose(time.Now())
+	if !ok {
+		rw.Header().Set("Retry-After", "1")
+		writeError(rw, http.StatusServiceUnavailable, id)
+		return
+	}
+	defer func() {
+		l.finish(time.Now(), rw.status >= 200 && rw.status < 500, r.Context().Err() == nil && rw.status != 0)
+	}()
+	l.endpoint.proxy.ServeHTTP(rw, r.WithContext(ctx))
 }
 
 func safeMethod(m string) string {

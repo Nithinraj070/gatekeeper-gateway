@@ -3,13 +3,16 @@
 A focused, dependency-free Go HTTP API gateway with explicit route policies,
 bounded resource usage and explainable request outcomes.
 
-**Status:** v0.1.0 evaluation release. This is a working, tested prototype, not a production
+**Status:** v0.2 development milestone. This is a working, tested prototype, not a production
 security appliance. It is unrelated to the OPA Gatekeeper project.
 
 ## What it does
 
 - Segment-aware, longest-prefix routing to explicitly configured HTTP(S) upstreams.
 - Optional removal of the matched prefix and support for upstream base paths.
+- Round-robin upstream pools, optional active health probes and per-endpoint circuit breakers; subsequent requests avoid unavailable endpoints without gateway-level replay.
+- Optional inbound TLS 1.2+ and multiple environment-backed API keys for rotation.
+- Optional per-route concurrency caps in addition to the global admission limit.
 - Per-route allowed methods and optional API-key authentication; secrets come from
   environment variables rather than configuration files.
 - Global and per-route per-source-IP token buckets with bounded client state,
@@ -87,8 +90,7 @@ From the repository root, set GATEKEEPER_DEMO_KEY in the shell to a local test k
 docker compose up --build
 ```
 
-The gateway binds only to host loopback port 8080. The demo upstream is on
-the private Compose network. The admin listener and dashboard are deliberately not published.
+The gateway binds only to host loopback port 8080. Two demo upstreams are on the private Compose network; responses expose the demo instance name so round-robin balancing is visible. The admin listener and dashboard are deliberately not published.
 Docker is an additional packaging path; see verification status for local
 container-test coverage.
 
@@ -111,7 +113,31 @@ product may not exceed 512 MiB of raw input bytes.
 | timeout | Deadline for upstream operation, default 10s; 100ms–120s |
 | rate | Token bucket per source IP, {per_second, burst}; omitted or both zero disables route bucket |
 
-Example configurations are in [configs](configs/). Routing rejects ambiguous
+Example configurations are in [configs](configs/), including `ha-demo.json` for
+two demo instances on ports 8081 and 8082. Start the second with
+`go run ./cmd/demo -listen 127.0.0.1:8082 -name demo-b` and the first with
+`-name demo-a`, then run Gatekeeper against the HA configuration.
+
+Use `upstreams` (array of 1–16 absolute HTTP(S) URLs) instead of `upstream`
+when balancing multiple endpoints. `health` is optional: set an absolute
+read-only health path, interval (1s–5m), timeout and healthy/unhealthy thresholds.
+Endpoints are not eligible until they satisfy the first health checks; redirects
+are not followed. `breaker` is optional: failure_threshold (1–100) and cooldown
+(100ms–5m). A 5xx/transport failure counts; after cooldown one half-open probe is
+admitted. No replay of an already selected request to another backend.
+
+`api_key_envs` accepts up to 16 environment variable names instead of
+`api_key_env`. Set old and new keys together, restart, move clients to the new key,
+then remove the old variable and restart. Each protected route also accepts
+`max_in_flight` up to the global limit.
+
+For HTTPS on the public listener, configure
+`"tls": {"cert_file": "/path/cert.pem", "key_file": "/path/key.pem"}`.
+Use a valid certificate from your deployment environment and never commit its
+private key. Admin remains HTTP on loopback. Certificate/key validation is
+included in `-check`.
+
+ Routing rejects ambiguous
 paths (dot segments, duplicate slashes, semicolons, double encoding, and
 noncanonical escapes) and malformed query strings. It does not forward absolute
 proxy-form requests, WebSocket upgrades, CONNECT or arbitrary schemes.
@@ -123,14 +149,15 @@ your machine. Key points:
 
 - Configuration is trusted administrator input; never expose configuration editing
   to untrusted users. Fixed upstreams avoid request-driven destination selection.
-- Inbound traffic uses HTTP. For deployment, use a TLS-terminating edge proxy
-  and private networking; do not expose API keys over cleartext networks.
+- Inbound traffic defaults to HTTP; optional TLS uses administrator-provided
+  certificates. Do not expose API keys over cleartext networks.
 - Source identity is the socket IP. Forwarded IP headers are not trusted.
   Behind another proxy, users may share a single limit bucket.
-- Authentication is a single shared secret per protected route, not OAuth,
+- Authentication uses one or more shared secrets per protected route, not OAuth,
   user management or authorization for upstream resources.
-- No automatic retries: side-effecting upstream requests must not be replayed
-  without application-level idempotency.
+- No gateway-level request replay/failover retry. Go’s HTTP transport can retry
+  certain idempotent requests on failed reused connections; application mutations
+  still require explicit idempotency guarantees.
 - Rate limits and metrics reset on restart; no distributed rate-limit store.
 - Request bodies are buffered up to the configured limit before forwarding.
   Response streaming is best effort within the server deadline; once response
@@ -159,10 +186,9 @@ for the actual recorded checks and limitations.
 ## Roadmap
 
 - Benchmark representative workloads and document memory/latency tradeoffs.
-- TLS and authenticated admin access, with a production deployment profile.
-- Multi-key rotation and policy configuration reload.
-- Distributed quotas and richer telemetry.
-- Optional upstream health/circuit breaker policies and per-route concurrency.
+- Authenticated remote administration and a production deployment profile.
+- Atomic policy configuration reload and distributed quotas.
+- Richer telemetry and configurable load-balancing strategies.
 
 Contributions should include tests, documentation and a clearly defined threat
 model. See [CONTRIBUTING.md](CONTRIBUTING.md) and the [architecture decisions](docs/ARCHITECTURE.md). MIT-licensed; see [third-party notices](THIRD_PARTY_NOTICES.md).

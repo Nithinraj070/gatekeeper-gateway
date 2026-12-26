@@ -10,9 +10,9 @@
    is constructed from request input.
 3. Enforce the configured method set, reject upgrades and compare the required
    X-Api-Key hash. Then spend the selected route's per-IP token.
-4. Acquire a global nonblocking concurrency slot. Validate and buffer the
+4. Acquire an optional route slot and global nonblocking concurrency slot. Validate and buffer the
    bounded input body; oversized requests are rejected before upstream writes.
-5. Start a route deadline and forward to the fixed upstream through Go's
+5. Select an eligible round-robin member, start a route deadline and forward to it through Go's
    standard-library ReverseProxy. Rebuild ordinary forwarding headers and
    remove gateway credentials. Keep normal application auth headers.
 6. Record status and duration when a request finishes. A single process-local
@@ -28,7 +28,7 @@
 - **Fail closed:** missing configured key prevents startup; invalid authentication
   never reaches upstream. Untrusted server TLS certificates are rejected.
 - **No automatic retries:** HTTP failures are not evidence that a mutation did
-  not take place. The gateway never replays a side-effecting operation itself.
+  not take place. The gateway does not implement retries. Go’s standard transport may perform its documented idempotent connection retries.
 - **Resource limits:** combined configured body allowance is bounded. The actual
   process will allocate more than raw body size (HTTP buffers, Go runtime, logs).
   Long-lived responses share admitted slots until complete.
@@ -42,6 +42,16 @@
 - **Deployment:** Linux binaries and HTTP behavior verified locally; Windows
   binaries cross-built. CI defines Linux/Windows checks and container builds.
   See the security and verification documents for precise boundaries.
+
+## Pool and circuit isolation
+
+Each static upstream has independent health counters, an optional passive circuit
+breaker and a fixed reverse proxy. A lease records the breaker generation so that
+late completions from an earlier state cannot clear a newly opened circuit. A
+single half-open request is admitted after cooldown. Active health checks are
+cancellable, never follow redirects, and start in the unverified/unavailable state.
+When every endpoint is unavailable the gateway returns 503; it does not send the
+same request to a second endpoint after a failure.
 
 ## Scope
 

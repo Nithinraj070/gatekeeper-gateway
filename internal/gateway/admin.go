@@ -13,10 +13,12 @@ import (
 var adminAssets embed.FS
 
 type RouteStats struct {
-	Name      string    `json:"name"`
-	Requests  uint64    `json:"requests"`
-	Responses [6]uint64 `json:"responses"`
-	AverageMS float64   `json:"average_ms"`
+	Name               string    `json:"name"`
+	Requests           uint64    `json:"requests"`
+	Responses          [6]uint64 `json:"responses"`
+	AverageMS          float64   `json:"average_ms"`
+	Upstreams          int       `json:"upstreams"`
+	AvailableUpstreams int       `json:"available_upstreams"`
 }
 
 type Stats struct {
@@ -40,7 +42,14 @@ func snapshotMetric(name string, m *metric) RouteStats {
 func (g *Gateway) stats(w http.ResponseWriter, r *http.Request) {
 	s := Stats{UptimeSeconds: time.Since(g.started).Seconds(), InFlight: len(g.inflight), MaxInFlight: cap(g.inflight)}
 	for _, rt := range g.routes {
-		s.Routes = append(s.Routes, snapshotMetric(rt.config.Name, &rt.metric))
+		snapshot := snapshotMetric(rt.config.Name, &rt.metric)
+		snapshot.Upstreams = len(rt.pool.endpoints)
+		for _, ep := range rt.pool.endpoints {
+			if ep.available(time.Now()) {
+				snapshot.AvailableUpstreams++
+			}
+		}
+		s.Routes = append(s.Routes, snapshot)
 	}
 	s.Routes = append(s.Routes, snapshotMetric("_unmatched", &g.unmatched))
 	w.Header().Set("Content-Type", "application/json")

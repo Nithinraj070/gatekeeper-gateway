@@ -12,11 +12,20 @@ services:
     read_only: true
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
-    depends_on: [demo]
+    depends_on: [demo, demo-replica]
   demo:
+    command: ["-listen", "0.0.0.0:8081", "-name", "demo-a"]
     build:
       context: .
       target: demo
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+  demo-replica:
+    build:
+      context: .
+      target: demo
+    command: ["-listen", "0.0.0.0:8081", "-name", "demo-b"]
     read_only: true
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]

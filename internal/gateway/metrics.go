@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"net/http"
 	"sync/atomic"
+	"time"
 )
 
 type metric struct {
@@ -34,6 +35,16 @@ func (g *Gateway) AdminHandler() http.Handler {
 		w.Header().Set("Content-Type", "text/plain; version=0.0.4; charset=utf-8")
 		fmt.Fprintln(w, "# HELP gatekeeper_in_flight Current admitted requests.\n# TYPE gatekeeper_in_flight gauge")
 		fmt.Fprintf(w, "gatekeeper_in_flight %d\n", len(g.inflight))
+		fmt.Fprintln(w, "# HELP gatekeeper_upstream_available Whether an upstream currently accepts new requests.\n# TYPE gatekeeper_upstream_available gauge")
+		for _, rt := range g.routes {
+			for i, ep := range rt.pool.endpoints {
+				value := 0
+				if ep.available(time.Now()) {
+					value = 1
+				}
+				fmt.Fprintf(w, "gatekeeper_upstream_available{route=%q,upstream=\"%d\"} %d\n", rt.config.Name, i+1, value)
+			}
+		}
 		fmt.Fprintln(w, "# HELP gatekeeper_requests_total Completed gateway requests by route.\n# TYPE gatekeeper_requests_total counter")
 		for _, rt := range g.routes {
 			fmt.Fprintf(w, "gatekeeper_requests_total{route=%q} %d\n", rt.config.Name, rt.metric.requests.Load())

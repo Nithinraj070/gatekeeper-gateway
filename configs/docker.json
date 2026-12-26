@@ -4,17 +4,40 @@
   "max_body_bytes": 1048576,
   "max_in_flight": 64,
   "max_clients": 4096,
-  "edge_rate": {"per_second": 100, "burst": 200},
+  "edge_rate": {
+    "per_second": 100,
+    "burst": 200
+  },
   "routes": [
     {
       "name": "demo",
       "prefix": "/api",
-      "upstream": "http://demo:8081",
       "strip_prefix": true,
       "api_key_env": "GATEKEEPER_DEMO_KEY",
-      "methods": ["GET", "POST"],
+      "methods": [
+        "GET",
+        "POST"
+      ],
       "timeout": "2s",
-      "rate": {"per_second": 2, "burst": 4}
+      "rate": {
+        "per_second": 2,
+        "burst": 4
+      },
+      "upstreams": [
+        "http://demo:8081",
+        "http://demo-replica:8081"
+      ],
+      "health": {
+        "path": "/healthz",
+        "interval": "2s",
+        "timeout": "500ms",
+        "unhealthy_after": 1,
+        "healthy_after": 1
+      },
+      "breaker": {
+        "failure_threshold": 3,
+        "cooldown": "5s"
+      }
     }
   ]
 }

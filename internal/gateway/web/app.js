@@ -43,7 +43,7 @@ function render(data) {
   body.replaceChildren();
   for (const route of routes) {
     const row = document.createElement("tr");
-    for (const value of [route.name, format(route.requests), format(route.responses[2]), format(route.responses[4]), format(route.responses[5]), route.requests ? route.average_ms.toFixed(2) + " ms" : "—"]) {
+    for (const value of [route.name, route.upstreams ? route.available_upstreams + " / " + route.upstreams : "—", format(route.requests), format(route.responses[2]), format(route.responses[4]), format(route.responses[5]), route.requests ? route.average_ms.toFixed(2) + " ms" : "—"]) {
       const cell = document.createElement("td");
       cell.textContent = value;
       row.append(cell);

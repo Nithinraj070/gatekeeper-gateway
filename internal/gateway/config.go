@@ -21,6 +21,7 @@ type Config struct {
 	MaxClients   int           `json:"max_clients"`
 	EdgeRate     RateConfig    `json:"edge_rate"`
 	Routes       []RouteConfig `json:"routes"`
+	TLS          *TLSConfig    `json:"tls,omitempty"`
 }
 
 type RateConfig struct {
@@ -29,14 +30,50 @@ type RateConfig struct {
 }
 
 type RouteConfig struct {
-	Name        string     `json:"name"`
-	Prefix      string     `json:"prefix"`
-	Upstream    string     `json:"upstream"`
-	StripPrefix bool       `json:"strip_prefix"`
-	APIKeyEnv   string     `json:"api_key_env,omitempty"`
-	Methods     []string   `json:"methods,omitempty"`
-	Timeout     string     `json:"timeout"`
-	Rate        RateConfig `json:"rate"`
+	Name        string         `json:"name"`
+	Prefix      string         `json:"prefix"`
+	Upstream    string         `json:"upstream,omitempty"`
+	Upstreams   []string       `json:"upstreams,omitempty"`
+	Health      *HealthConfig  `json:"health,omitempty"`
+	Breaker     *BreakerConfig `json:"breaker,omitempty"`
+	StripPrefix bool           `json:"strip_prefix"`
+	APIKeyEnv   string         `json:"api_key_env,omitempty"`
+	APIKeyEnvs  []string       `json:"api_key_envs,omitempty"`
+	MaxInFlight int            `json:"max_in_flight,omitempty"`
+	Methods     []string       `json:"methods,omitempty"`
+	Timeout     string         `json:"timeout"`
+	Rate        RateConfig     `json:"rate"`
+}
+
+type TLSConfig struct {
+	CertFile string `json:"cert_file"`
+	KeyFile  string `json:"key_file"`
+}
+
+type HealthConfig struct {
+	Path           string `json:"path"`
+	Interval       string `json:"interval"`
+	Timeout        string `json:"timeout"`
+	UnhealthyAfter int    `json:"unhealthy_after"`
+	HealthyAfter   int    `json:"healthy_after"`
+}
+
+type BreakerConfig struct {
+	FailureThreshold int    `json:"failure_threshold"`
+	Cooldown         string `json:"cooldown"`
+}
+
+func (r RouteConfig) targets() []string {
+	if r.Upstream != "" {
+		return []string{r.Upstream}
+	}
+	return r.Upstreams
+}
+func (r RouteConfig) secretNames() []string {
+	if r.APIKeyEnv != "" {
+		return []string{r.APIKeyEnv}
+	}
+	return r.APIKeyEnvs
 }
 
 var validName = regexp.MustCompile(`^[a-zA-Z][a-zA-Z0-9_-]{0,63}$`)
@@ -109,6 +146,10 @@ func (c *Config) Validate() error {
 	if int64(c.MaxClients)*int64(len(c.Routes)) > 1000000 {
 		return fmt.Errorf("too many possible rate buckets")
 	}
+	if c.TLS != nil && (c.TLS.CertFile == "" || c.TLS.KeyFile == "") {
+		return fmt.Errorf("tls requires both cert_file and key_file")
+	}
+	totalTargets := 0
 	names := map[string]bool{}
 	prefixes := map[string]bool{}
 	for i := range c.Routes {
@@ -121,12 +162,69 @@ func (c *Config) Validate() error {
 			return fmt.Errorf("route %s: invalid or duplicate prefix", r.Name)
 		}
 		prefixes[r.Prefix] = true
-		u, err := url.Parse(r.Upstream)
-		if err != nil || u.Hostname() == "" || (u.Scheme != "http" && u.Scheme != "https") || u.User != nil || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || u.Opaque != "" || (u.Path != "" && !safePath(u.Path)) || u.RawPath != "" {
-			return fmt.Errorf("route %s: invalid upstream URL", r.Name)
+		if r.Upstream != "" && len(r.Upstreams) > 0 {
+			return fmt.Errorf("route %s: use one upstream or a pool, not both", r.Name)
 		}
-		if r.APIKeyEnv != "" && !validEnv.MatchString(r.APIKeyEnv) {
-			return fmt.Errorf("route %s: invalid secret environment variable name", r.Name)
+		targets := r.targets()
+		if len(targets) < 1 || len(targets) > 16 {
+			return fmt.Errorf("route %s: expected 1-16 upstreams", r.Name)
+		}
+		totalTargets += len(targets)
+		if totalTargets > 256 {
+			return fmt.Errorf("too many upstreams")
+		}
+		uniqueTargets := map[string]bool{}
+		for _, target := range targets {
+			u, err := url.Parse(target)
+			if err != nil || u.Hostname() == "" || (u.Scheme != "http" && u.Scheme != "https") || u.User != nil || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || u.Opaque != "" || (u.Path != "" && !safePath(u.Path)) || u.RawPath != "" || uniqueTargets[target] {
+				return fmt.Errorf("route %s: invalid or duplicate upstream URL", r.Name)
+			}
+			uniqueTargets[target] = true
+		}
+		if r.APIKeyEnv != "" && len(r.APIKeyEnvs) > 0 || len(r.APIKeyEnvs) > 16 {
+			return fmt.Errorf("route %s: use one secret variable or up to 16 rotation variables", r.Name)
+		}
+		seenSecrets := map[string]bool{}
+		for _, env := range r.secretNames() {
+			if !validEnv.MatchString(env) || seenSecrets[env] {
+				return fmt.Errorf("route %s: invalid or duplicate secret variable", r.Name)
+			}
+			seenSecrets[env] = true
+		}
+		if r.Health != nil {
+			h := *r.Health
+			if h.Interval == "" {
+				h.Interval = "10s"
+			}
+			if h.Timeout == "" {
+				h.Timeout = "2s"
+			}
+			if h.UnhealthyAfter == 0 {
+				h.UnhealthyAfter = 2
+			}
+			if h.HealthyAfter == 0 {
+				h.HealthyAfter = 1
+			}
+			interval, e1 := time.ParseDuration(h.Interval)
+			timeout, e2 := time.ParseDuration(h.Timeout)
+			if !safePath(h.Path) || e1 != nil || e2 != nil || interval < time.Second || interval > 5*time.Minute || timeout < 100*time.Millisecond || timeout > 10*time.Second || timeout > interval || h.UnhealthyAfter < 1 || h.UnhealthyAfter > 10 || h.HealthyAfter < 1 || h.HealthyAfter > 10 {
+				return fmt.Errorf("route %s: invalid health policy", r.Name)
+			}
+			r.Health = &h
+		}
+		if r.Breaker != nil {
+			b := *r.Breaker
+			if b.FailureThreshold == 0 {
+				b.FailureThreshold = 3
+			}
+			if b.Cooldown == "" {
+				b.Cooldown = "10s"
+			}
+			wait, err := time.ParseDuration(b.Cooldown)
+			if err != nil || wait < 100*time.Millisecond || wait > 5*time.Minute || b.FailureThreshold < 1 || b.FailureThreshold > 100 {
+				return fmt.Errorf("route %s: invalid breaker policy", r.Name)
+			}
+			r.Breaker = &b
 		}
 		if r.Timeout == "" {
 			r.Timeout = "10s"
@@ -134,6 +232,9 @@ func (c *Config) Validate() error {
 		t, err := time.ParseDuration(r.Timeout)
 		if err != nil || t < 100*time.Millisecond || t > 120*time.Second {
 			return fmt.Errorf("route %s: timeout must be 100ms-120s", r.Name)
+		}
+		if r.MaxInFlight < 0 || r.MaxInFlight > c.MaxInFlight {
+			return fmt.Errorf("route %s: max_in_flight must not exceed global limit", r.Name)
 		}
 		if !validRate(r.Rate) {
 			return fmt.Errorf("route %s: invalid rate", r.Name)

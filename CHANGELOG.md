@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.2.0 (development)
+
+- Round-robin upstream pools, opt-in active health checks and generation-safe passive circuit breakers.
+- Multiple valid keys for controlled restart-based credential rotation.
+- Optional inbound TLS, route-specific concurrency limits and upstream availability telemetry.
+- Container demo now has two backend instances; CI verifies load balancing.
+
 ## 0.1.0 - 2026-12-27
 
 - Initial configurable HTTP(S) reverse proxy and route policies.

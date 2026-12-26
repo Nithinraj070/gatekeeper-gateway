@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import secrets
 import socket
+import ssl
 import subprocess
 import tempfile
 import time
@@ -17,11 +18,11 @@ def port():
         sock.bind(("127.0.0.1", 0))
         return sock.getsockname()[1]
 
-def call(base, path, key=None, body=None):
+def call(base, path, key=None, body=None, tls=None):
     headers = {"X-Api-Key": key} if key else {}
     req = urllib.request.Request(base + path, data=body, headers=headers)
     try:
-        response = urllib.request.urlopen(req, timeout=4)
+        response = urllib.request.urlopen(req, timeout=4, context=tls)
     except urllib.error.HTTPError as error:
         response = error
     with response:
@@ -44,6 +45,7 @@ def main():
     parser=argparse.ArgumentParser()
     parser.add_argument("--gateway",required=True)
     parser.add_argument("--demo",required=True)
+    parser.add_argument("--tls",action="store_true",help="exercise trusted inbound HTTPS using a temporary OpenSSL certificate")
     args=parser.parse_args()
     ports=set()
     while len(ports)<3:
@@ -68,6 +70,16 @@ def main():
     procs=[]
     with tempfile.TemporaryDirectory() as tmp:
         root=Path(tmp)
+        tls=None
+        if args.tls:
+            cert=root/"cert.pem"
+            private_key=root/"key.pem"
+            subprocess.run(["openssl","req","-x509","-newkey","rsa:2048","-nodes","-days","1","-subj","/CN=localhost","-addext","subjectAltName=IP:127.0.0.1","-keyout",str(private_key),"-out",str(cert)],check=True,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+            tls=ssl.create_default_context(cafile=str(cert))
+            config["tls"]={"cert_file":str(cert),"key_file":str(private_key)}
+            public=public.replace("http://","https://")
+        def public_call(path,key=None,body=None):
+            return call(public,path,key,body,tls=tls)
         cfg=root/"config.json"
         cfg.write_text(json.dumps(config),encoding="utf-8")
         with (root/"demo.log").open("wb") as dlog,(root/"gateway.log").open("wb") as glog:
@@ -77,18 +89,19 @@ def main():
                 subprocess.run([str(Path(args.gateway).resolve()),"-config",str(cfg),"-check"],env=env,check=True)
                 procs.append(subprocess.Popen([str(Path(args.gateway).resolve()),"-config",str(cfg)],env=env,stdout=glog,stderr=glog))
                 wait_ready(admin,"/healthz",procs)
-                assert call(public,"/api/hello")[0]==401
-                status,body,headers=call(public,"/api/hello",key)
+                assert public_call("/api/hello")[0]==401
+                status,body,headers=public_call("/api/hello",key)
                 assert status==200
                 assert json.loads(body)["request_id"]==headers["X-Request-ID"]
-                assert call(public,"/api/echo",key,b"hello")[:2]==(200,b"hello")
-                assert call(public,"/api/echo",key,b"123456789")[0]==413
-                assert call(public,"/api/slow",key)[0]==504
-                assert call(public,"/limited/hello")[0]==200
-                assert call(public,"/limited/hello")[0]==429
-                assert call(public,"/missing",key)[0]==404
+                assert json.loads(body)["forwarded_proto"]==("https" if args.tls else "http")
+                assert public_call("/api/echo",key,b"hello")[:2]==(200,b"hello")
+                assert public_call("/api/echo",key,b"123456789")[0]==413
+                assert public_call("/api/slow",key)[0]==504
+                assert public_call("/limited/hello")[0]==200
+                assert public_call("/limited/hello")[0]==429
+                assert public_call("/missing",key)[0]==404
                 assert b'gatekeeper_responses_total{route="demo",class="5xx"} 1' in call(admin,"/metrics")[1]
-                assert call(public,"/metrics")[0]==404
+                assert public_call("/metrics")[0]==404
                 assert b"Traffic overview" in call(admin,"/")[1]
                 assert call(admin,"/app.js")[0]==200
                 assert len(json.loads(call(admin,"/api/stats")[1])["routes"])==3

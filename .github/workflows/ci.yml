@@ -23,7 +23,8 @@ jobs:
           python-version: '3.12'
       - shell: bash
         run: |
-          test -z "$(gofmt -l cmd internal)"
+          unformatted="$(gofmt -l cmd internal)"
+          if [ -n "$unformatted" ]; then printf 'Unformatted files:\n%s\n' "$unformatted"; exit 1; fi
           go vet ./...
           go test -count=1 ./...
       - if: runner.os == 'Linux'
@@ -36,6 +37,8 @@ jobs:
           go build -trimpath -o "bin/gatekeeper${suffix}" ./cmd/gatekeeper
           go build -trimpath -o "bin/demo${suffix}" ./cmd/demo
           python scripts/smoke.py --gateway "bin/gatekeeper${suffix}" --demo "bin/demo${suffix}"
+      - if: runner.os == 'Linux'
+        run: python scripts/smoke.py --gateway bin/gatekeeper --demo bin/demo --tls
   container:
     runs-on: ubuntu-latest
     steps:
@@ -43,3 +46,18 @@ jobs:
       - run: docker build --target gateway -t gatekeeper:ci .
       - run: docker build --target demo -t gatekeeper-demo:ci .
       - run: GATEKEEPER_DEMO_KEY=ci-placeholder-only-not-real docker compose config --quiet
+      - name: Test container routing and load balancing
+        env:
+          GATEKEEPER_DEMO_KEY: ci-placeholder-only-not-real
+        run: |
+          set -euo pipefail
+          docker compose up -d --build
+          trap 'docker compose down --volumes' EXIT
+          for n in $(seq 1 30); do
+            if curl -fsS -H "X-Api-Key: $GATEKEEPER_DEMO_KEY" http://127.0.0.1:8080/api/hello >/dev/null; then break; fi
+            sleep 1
+          done
+          sleep 2
+          curl -fsS -H "X-Api-Key: $GATEKEEPER_DEMO_KEY" http://127.0.0.1:8080/api/hello > /tmp/gk-a.json
+          curl -fsS -H "X-Api-Key: $GATEKEEPER_DEMO_KEY" http://127.0.0.1:8080/api/hello > /tmp/gk-b.json
+          python -c 'import json; a=json.load(open("/tmp/gk-a.json")); b=json.load(open("/tmp/gk-b.json")); assert {a["instance"],b["instance"]} == {"demo-a","demo-b"}'

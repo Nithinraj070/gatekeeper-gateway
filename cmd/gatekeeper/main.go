@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
 	"flag"
 	"fmt"
@@ -44,6 +45,14 @@ func run(file string, check bool, logger *slog.Logger) error {
 		return err
 	}
 	defer g.Close()
+	var tlsConfig *tls.Config
+	if c.TLS != nil {
+		pair, err := tls.LoadX509KeyPair(c.TLS.CertFile, c.TLS.KeyFile)
+		if err != nil {
+			return fmt.Errorf("TLS certificate or key is invalid: %w", err)
+		}
+		tlsConfig = &tls.Config{Certificates: []tls.Certificate{pair}, MinVersion: tls.VersionTLS12}
+	}
 	if check {
 		fmt.Println("configuration valid")
 		return nil
@@ -58,14 +67,21 @@ func run(file string, check bool, logger *slog.Logger) error {
 		return err
 	}
 	defer admin.Close()
-	publicServer := &http.Server{Handler: g, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 20 * time.Second, WriteTimeout: 145 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 32 << 10}
+	publicServer := &http.Server{Handler: g, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 20 * time.Second, WriteTimeout: 145 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 32 << 10, TLSConfig: tlsConfig}
 	adminServer := &http.Server{Handler: g.AdminHandler(), ReadHeaderTimeout: 2 * time.Second, ReadTimeout: 5 * time.Second, WriteTimeout: 5 * time.Second, IdleTimeout: 30 * time.Second, MaxHeaderBytes: 8 << 10}
-	errs := make(chan error, 2)
-	go func() { errs <- publicServer.Serve(public) }()
-	go func() { errs <- adminServer.Serve(admin) }()
-	logger.Info("listening", "public", public.Addr().String(), "admin", admin.Addr().String(), "version", version)
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	g.StartHealthChecks(ctx)
+	errs := make(chan error, 2)
+	go func() {
+		if tlsConfig != nil {
+			errs <- publicServer.ServeTLS(public, "", "")
+		} else {
+			errs <- publicServer.Serve(public)
+		}
+	}()
+	go func() { errs <- adminServer.Serve(admin) }()
+	logger.Info("listening", "public", public.Addr().String(), "admin", admin.Addr().String(), "version", version)
 	var serveErr error
 	select {
 	case <-ctx.Done():
