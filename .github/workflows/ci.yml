@@ -14,6 +14,8 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-go@v5
         with:
           go-version: '1.27.x'
@@ -43,6 +45,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - run: docker build --target gateway -t gatekeeper:ci .
       - run: docker build --target demo -t gatekeeper-demo:ci .
       - run: GATEKEEPER_DEMO_KEY=ci-placeholder-only-not-real docker compose config --quiet

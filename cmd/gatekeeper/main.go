@@ -17,7 +17,7 @@ import (
 	"github.com/Nithinraj070/gatekeeper-gateway/internal/gateway"
 )
 
-var version = "0.1.0-dev"
+var version = "1.0.0"
 
 func main() {
 	file := flag.String("config", "configs/gatekeeper.json", "JSON configuration path")

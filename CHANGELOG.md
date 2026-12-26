@@ -1,11 +1,16 @@
 # Changelog
 
-## 0.3.0 (development)
+## 1.0.0
+
+- Complete the defined v1 scope, with portable Linux/Windows release artifacts, checksums, license notices, reproducible smoke tests and a bounded benchmark.
+- Scope remains a single-process HTTP gateway; distributed control plane, OAuth, WAF and other advanced production features are intentionally future work.
+
+### Policy reload milestone
 
 - Atomic validated local policy reload, with in-flight requests retained on their original generation.
 - CLI smoke tests cover invalid configuration recovery and a valid route switch, over HTTP and HTTPS.
 
-## 0.2.0 (development)
+### Reliability and trust milestone
 
 - Round-robin upstream pools, opt-in active health checks and generation-safe passive circuit breakers.
 - Multiple valid keys for controlled restart-based credential rotation.

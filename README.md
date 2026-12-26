@@ -1,10 +1,11 @@
 # Gatekeeper Gateway
 
+[![CI](https://github.com/Nithinraj070/gatekeeper-gateway/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/Nithinraj070/gatekeeper-gateway/actions/workflows/ci.yml)
+
 A focused, dependency-free Go HTTP API gateway with explicit route policies,
 bounded resource usage and explainable request outcomes.
 
-**Status:** v0.3 development milestone. This is a working, tested prototype, not a production
-security appliance. It is unrelated to the OPA Gatekeeper project.
+**Status:** v1.0.0 release for the defined single-process HTTP gateway scope. This is a working, tested gateway, not a certified production security appliance. It is unrelated to the OPA Gatekeeper project.
 
 ## What it does
 
@@ -40,6 +41,10 @@ flowchart LR
   P --> O[Request ID, logs, counters]
   O --> M[Loopback admin port]
 ```
+
+## Downloads
+
+See [GitHub Releases](https://github.com/Nithinraj070/gatekeeper-gateway/releases) for Linux and Windows amd64 ZIP archives and SHA256SUMS.txt. Extract the archive and follow QUICKSTART.txt; Go is not needed to run the prebuilt binaries.
 
 ## Quick start (local)
 
@@ -194,6 +199,16 @@ python3 scripts/smoke.py --gateway bin/gatekeeper --demo bin/demo
 On Windows use `.exe` filenames for the two build outputs. The smoke test uses
 only loopback ports and synthetic requests. See [docs/VERIFICATION.md](docs/VERIFICATION.md)
 for the actual recorded checks and limitations.
+
+## Benchmark
+
+Run the bounded synthetic benchmark after building both binaries:
+
+```sh
+python3 scripts/benchmark.py --gateway bin/gatekeeper --demo bin/demo
+```
+
+The script starts disposable loopback services, compares direct and proxied requests and reports latency and throughput. It is not a production load test. See [recorded results](docs/BENCHMARK.md).
 
 ## Roadmap
 

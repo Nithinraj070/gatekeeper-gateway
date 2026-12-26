@@ -1,0 +1,41 @@
+name: Release packages
+on:
+  release:
+    types: [published]
+permissions:
+  contents: read
+jobs:
+  package:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.release.tag_name }}
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.27.x'
+          cache: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: |
+          go vet ./...
+          go test -race -count=1 ./...
+          mkdir -p bin
+          go build -o bin/gatekeeper ./cmd/gatekeeper
+          go build -o bin/demo ./cmd/demo
+          python scripts/smoke.py --gateway bin/gatekeeper --demo bin/demo
+          python scripts/smoke.py --gateway bin/gatekeeper --demo bin/demo --tls
+      - name: Build and upload release archives
+        env:
+          TAG: ${{ github.event.release.tag_name }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          case "$TAG" in v*) ;; *) echo "Expected v-prefixed tag"; exit 1;; esac
+          python scripts/package.py --version "${TAG#v}"
+          (cd dist && sha256sum -c SHA256SUMS.txt)
+          gh release upload "$TAG" dist/gatekeeper-*.zip dist/SHA256SUMS.txt
