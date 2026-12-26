@@ -7,10 +7,13 @@ import (
 	"time"
 )
 
+var durationBounds = [...]time.Duration{5 * time.Millisecond, 10 * time.Millisecond, 25 * time.Millisecond, 50 * time.Millisecond, 100 * time.Millisecond, 250 * time.Millisecond, 500 * time.Millisecond, time.Second, 2500 * time.Millisecond, 5 * time.Second, 15 * time.Second}
+
 type metric struct {
 	requests    atomic.Uint64
 	status      [6]atomic.Uint64
 	nanoseconds atomic.Uint64
+	bins        [len(durationBounds) + 1]atomic.Uint64
 }
 
 func (m *metric) observe(status int, nanos uint64) {
@@ -19,6 +22,14 @@ func (m *metric) observe(status int, nanos uint64) {
 		m.status[status/100].Add(1)
 	}
 	m.nanoseconds.Add(nanos)
+	bin := len(durationBounds)
+	for i, bound := range durationBounds {
+		if nanos <= uint64(bound.Nanoseconds()) {
+			bin = i
+			break
+		}
+	}
+	m.bins[bin].Add(1)
 }
 
 func (g *Gateway) AdminHandler() http.Handler {
@@ -27,6 +38,7 @@ func (g *Gateway) AdminHandler() http.Handler {
 	mux.HandleFunc("GET /app.css", asset("app.css"))
 	mux.HandleFunc("GET /app.js", asset("app.js"))
 	mux.HandleFunc("GET /api/stats", g.stats)
+	mux.HandleFunc("GET /readyz", g.ready)
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/plain")
 		fmt.Fprintln(w, "ok")
@@ -59,11 +71,35 @@ func (g *Gateway) AdminHandler() http.Handler {
 		for i := 1; i <= 5; i++ {
 			fmt.Fprintf(w, "gatekeeper_responses_total{route=\"_unmatched\",class=\"%dxx\"} %d\n", i, g.unmatched.status[i].Load())
 		}
-		fmt.Fprintln(w, "# HELP gatekeeper_request_duration_seconds_sum Sum of completed request durations.\n# TYPE gatekeeper_request_duration_seconds_sum counter")
+		fmt.Fprintln(w, "# HELP gatekeeper_upstream_requests_total Observed upstream outcomes.\n# TYPE gatekeeper_upstream_requests_total counter")
 		for _, rt := range g.routes {
-			fmt.Fprintf(w, "gatekeeper_request_duration_seconds_sum{route=%q} %.9f\n", rt.config.Name, float64(rt.metric.nanoseconds.Load())/1e9)
+			for i, ep := range rt.pool.endpoints {
+				fmt.Fprintf(w, "gatekeeper_upstream_requests_total{route=%q,upstream=\"%d\"} %d\n", rt.config.Name, i+1, ep.processed.Load())
+			}
 		}
-		fmt.Fprintf(w, "gatekeeper_request_duration_seconds_sum{route=\"_unmatched\"} %.9f\n", float64(g.unmatched.nanoseconds.Load())/1e9)
+		fmt.Fprintln(w, "# HELP gatekeeper_upstream_failures_total Observed upstream 5xx or transport failures.\n# TYPE gatekeeper_upstream_failures_total counter")
+		for _, rt := range g.routes {
+			for i, ep := range rt.pool.endpoints {
+				fmt.Fprintf(w, "gatekeeper_upstream_failures_total{route=%q,upstream=\"%d\"} %d\n", rt.config.Name, i+1, ep.failed.Load())
+			}
+		}
+		fmt.Fprintln(w, "# HELP gatekeeper_request_duration_seconds Completed request duration.\n# TYPE gatekeeper_request_duration_seconds histogram")
+		for _, rt := range g.routes {
+			exposeHistogram(w, rt.config.Name, &rt.metric)
+		}
+		exposeHistogram(w, "_unmatched", &g.unmatched)
 	})
 	return adminBoundary(mux)
+}
+
+func exposeHistogram(w http.ResponseWriter, route string, m *metric) {
+	var cumulative uint64
+	for i, bound := range durationBounds {
+		cumulative += m.bins[i].Load()
+		fmt.Fprintf(w, "gatekeeper_request_duration_seconds_bucket{route=%q,le=\"%g\"} %d\n", route, bound.Seconds(), cumulative)
+	}
+	cumulative += m.bins[len(durationBounds)].Load()
+	fmt.Fprintf(w, "gatekeeper_request_duration_seconds_bucket{route=%q,le=\"+Inf\"} %d\n", route, cumulative)
+	fmt.Fprintf(w, "gatekeeper_request_duration_seconds_count{route=%q} %d\n", route, cumulative)
+	fmt.Fprintf(w, "gatekeeper_request_duration_seconds_sum{route=%q} %.9f\n", route, float64(m.nanoseconds.Load())/1e9)
 }

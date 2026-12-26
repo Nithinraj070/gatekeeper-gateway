@@ -12,15 +12,16 @@ security appliance. It is unrelated to the OPA Gatekeeper project.
 - Optional removal of the matched prefix and support for upstream base paths.
 - Round-robin upstream pools, optional active health probes and per-endpoint circuit breakers; subsequent requests avoid unavailable endpoints without gateway-level replay.
 - Optional inbound TLS 1.2+ and multiple environment-backed API keys for rotation.
+- Optional trusted proxy CIDRs and route-level client CIDR allowlists with spoof-resistant forwarding.
 - Optional per-route concurrency caps in addition to the global admission limit.
 - Per-route allowed methods and optional API-key authentication; secrets come from
   environment variables rather than configuration files.
 - Global and per-route per-source-IP token buckets with bounded client state,
   burst control and HTTP 429 responses with Retry-After.
 - Admission control, bounded request bodies, upstream deadlines and clear 502/504 errors.
-- Request IDs and structured access logs: route, method, status, duration, response
+- Request IDs and structured access logs: route, upstream index, method, status, duration, response
   bytes; no query, body, API key, or authorization values.
-- Live local dashboard, health endpoint and Prometheus-compatible counters on a separate
+- Live local dashboard, liveness/readiness endpoints and Prometheus-compatible counters, per-upstream outcomes and latency histograms on a separate
   loopback listener.
 - Configuration validation, graceful shutdown, sample service, Docker recipe,
   integration tests and cross-platform build workflow.
@@ -90,7 +91,7 @@ From the repository root, set GATEKEEPER_DEMO_KEY in the shell to a local test k
 docker compose up --build
 ```
 
-The gateway binds only to host loopback port 8080. Two demo upstreams are on the private Compose network; responses expose the demo instance name so round-robin balancing is visible. The admin listener and dashboard are deliberately not published.
+The gateway binds only to host loopback port 8080. Two demo upstreams are on the private Compose network; responses expose the demo instance name so round-robin balancing is visible. The admin listener and dashboard are deliberately not published. On a non-container local run, `/healthz` checks process liveness, `/readyz` checks route eligibility (not connectivity for unprobed endpoints), and `/metrics` exposes counters.
 Docker is an additional packaging path; see verification status for local
 container-test coverage.
 
@@ -129,7 +130,8 @@ admitted. No replay of an already selected request to another backend.
 `api_key_envs` accepts up to 16 environment variable names instead of
 `api_key_env`. Set old and new keys together, restart, move clients to the new key,
 then remove the old variable and restart. Each protected route also accepts
-`max_in_flight` up to the global limit.
+`max_in_flight` up to the global limit. A route can optionally restrict the effective client IP using
+`allowed_client_cidrs` (list of canonical CIDR ranges).
 
 For HTTPS on the public listener, configure
 `"tls": {"cert_file": "/path/cert.pem", "key_file": "/path/key.pem"}`.
@@ -151,8 +153,11 @@ your machine. Key points:
   to untrusted users. Fixed upstreams avoid request-driven destination selection.
 - Inbound traffic defaults to HTTP; optional TLS uses administrator-provided
   certificates. Do not expose API keys over cleartext networks.
-- Source identity is the socket IP. Forwarded IP headers are not trusted.
-  Behind another proxy, users may share a single limit bucket.
+- Source identity is the socket IP by default. You can explicitly configure
+  `trusted_proxy_cidrs` for your own immediate proxies that append verified
+  client addresses to X-Forwarded-For. The gateway walks from the nearest hop
+  and reconstructs a single effective client IP. Never trust a broad or user-controlled
+  network. Behind an unconfigured proxy, its clients share one limit bucket.
 - Authentication uses one or more shared secrets per protected route, not OAuth,
   user management or authorization for upstream resources.
 - No gateway-level request replay/failover retry. Go’s HTTP transport can retry

@@ -13,6 +13,9 @@ import (
 
 type endpoint struct {
 	proxy                           *httputil.ReverseProxy
+	index                           int
+	processed                       atomic.Uint64
+	failed                          atomic.Uint64
 	target                          *url.URL
 	mu                              sync.Mutex
 	healthy                         bool
@@ -69,6 +72,12 @@ func (e *endpoint) acquire(now time.Time) (lease, bool) {
 // the request. Older in-flight completions cannot close a newer open circuit.
 func (l lease) finish(now time.Time, successful, observed bool) {
 	e := l.endpoint
+	if observed {
+		e.processed.Add(1)
+		if !successful {
+			e.failed.Add(1)
+		}
+	}
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	if e.threshold == 0 || e.generation != l.generation {

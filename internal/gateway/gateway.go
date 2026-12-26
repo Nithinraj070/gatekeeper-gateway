@@ -15,6 +15,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httputil"
+	"net/netip"
 	"net/url"
 	"os"
 	"sort"
@@ -25,27 +26,29 @@ import (
 )
 
 type Route struct {
-	config   RouteConfig
-	timeout  time.Duration
-	keys     [][sha256.Size]byte
-	limiter  *limiter
-	pool     pool
-	inflight chan struct{}
-	metric   metric
+	config         RouteConfig
+	timeout        time.Duration
+	keys           [][sha256.Size]byte
+	limiter        *limiter
+	pool           pool
+	inflight       chan struct{}
+	allowedClients []netip.Prefix
+	metric         metric
 }
 
 type Gateway struct {
-	config       Config
-	routes       []*Route
-	edge         *limiter
-	inflight     chan struct{}
-	unmatched    metric
-	logger       *slog.Logger
-	transport    *http.Transport
-	started      time.Time
-	healthOnce   sync.Once
-	healthCancel context.CancelFunc
-	healthWG     sync.WaitGroup
+	config         Config
+	routes         []*Route
+	edge           *limiter
+	inflight       chan struct{}
+	unmatched      metric
+	logger         *slog.Logger
+	transport      *http.Transport
+	started        time.Time
+	healthOnce     sync.Once
+	healthCancel   context.CancelFunc
+	healthWG       sync.WaitGroup
+	trustedProxies []netip.Prefix
 }
 
 func New(c Config, logger *slog.Logger) (*Gateway, error) {
@@ -65,10 +68,12 @@ func New(c Config, logger *slog.Logger) (*Gateway, error) {
 		DisableCompression: true,
 	}
 	g := &Gateway{config: c, edge: newLimiter(c.EdgeRate, c.MaxClients), inflight: make(chan struct{}, c.MaxInFlight), logger: logger, transport: transport, started: time.Now()}
+	g.trustedProxies, _ = parseCIDRs(c.TrustedProxyCIDRs, true)
 	for _, rc := range c.Routes {
 		rc.Methods = append([]string(nil), rc.Methods...)
 		timeout, _ := time.ParseDuration(rc.Timeout)
 		rt := &Route{config: rc, timeout: timeout, limiter: newLimiter(rc.Rate, c.MaxClients)}
+		rt.allowedClients, _ = parseCIDRs(rc.AllowedClientCIDRs, false)
 		if rc.MaxInFlight > 0 {
 			rt.inflight = make(chan struct{}, rc.MaxInFlight)
 		}
@@ -79,9 +84,9 @@ func New(c Config, logger *slog.Logger) (*Gateway, error) {
 			}
 			rt.keys = append(rt.keys, sha256.Sum256([]byte(secret)))
 		}
-		for _, address := range rc.targets() {
+		for index, address := range rc.targets() {
 			target, _ := url.Parse(address)
-			ep := &endpoint{target: target, healthy: rc.Health == nil}
+			ep := &endpoint{index: index + 1, target: target, healthy: rc.Health == nil}
 			if rc.Breaker != nil {
 				ep.threshold = rc.Breaker.FailureThreshold
 				ep.cooldown, _ = time.ParseDuration(rc.Breaker.Cooldown)
@@ -103,6 +108,7 @@ func New(c Config, logger *slog.Logger) (*Gateway, error) {
 						}
 					}
 					p.SetXForwarded()
+					p.Out.Header.Set("X-Forwarded-For", clientFromContext(p.In.Context()))
 					for _, h := range []string{"X-Api-Key", "Proxy-Authorization", "Forwarded", "X-Original-URL", "X-Rewrite-URL", "X-Real-IP"} {
 						p.Out.Header.Del(h)
 					}
@@ -158,18 +164,6 @@ func (g *Gateway) findRoute(p string) *Route {
 	return nil
 }
 
-func clientIP(r *http.Request) string {
-	host, _, err := net.SplitHostPort(r.RemoteAddr)
-	if err != nil {
-		host = r.RemoteAddr
-	}
-	ip := net.ParseIP(host)
-	if ip == nil {
-		return "unknown"
-	}
-	return ip.String()
-}
-
 func allowedMethod(method string, methods []string) bool {
 	switch method {
 	case "GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS":
@@ -206,6 +200,7 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	r = r.WithContext(context.WithValue(r.Context(), idKey{}, id))
 	rw := &statusWriter{ResponseWriter: w}
 	name := "_unmatched"
+	upstreamIndex := 0
 	counter := &g.unmatched
 	defer func() {
 		status := rw.status
@@ -214,10 +209,15 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		elapsed := time.Since(start)
 		counter.observe(status, uint64(elapsed.Nanoseconds()))
-		g.logger.Info("request", "request_id", id, "route", name, "method", safeMethod(r.Method), "status", status, "duration_ms", float64(elapsed.Nanoseconds())/1e6, "response_bytes", rw.bytes)
+		g.logger.Info("request", "request_id", id, "route", name, "upstream_index", upstreamIndex, "method", safeMethod(r.Method), "status", status, "duration_ms", float64(elapsed.Nanoseconds())/1e6, "response_bytes", rw.bytes)
 	}()
-	ip := clientIP(r)
-	if ok, retry := g.edge.allow(ip, start); !ok {
+	ip, err := clientAddress(r, g.trustedProxies)
+	if err != nil {
+		writeError(rw, http.StatusBadRequest, id)
+		return
+	}
+	r = r.WithContext(context.WithValue(r.Context(), clientKey{}, ip.String()))
+	if ok, retry := g.edge.allow(ip.String(), start); !ok {
 		rateError(rw, retry, id)
 		return
 	}
@@ -241,6 +241,10 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		writeError(rw, http.StatusMethodNotAllowed, id)
 		return
 	}
+	if len(route.allowedClients) > 0 && !containsIP(route.allowedClients, ip) {
+		writeError(rw, http.StatusForbidden, id)
+		return
+	}
 	if len(route.keys) > 0 {
 		keys := r.Header.Values("X-Api-Key")
 		if len(keys) != 1 {
@@ -257,7 +261,7 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	if ok, retry := route.limiter.allow(ip, time.Now()); !ok {
+	if ok, retry := route.limiter.allow(ip.String(), time.Now()); !ok {
 		rateError(rw, retry, id)
 		return
 	}
@@ -313,6 +317,7 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		writeError(rw, http.StatusServiceUnavailable, id)
 		return
 	}
+	upstreamIndex = l.endpoint.index
 	defer func() {
 		l.finish(time.Now(), rw.status >= 200 && rw.status < 500, r.Context().Err() == nil && rw.status != 0)
 	}()

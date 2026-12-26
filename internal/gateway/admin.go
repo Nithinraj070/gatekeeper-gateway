@@ -96,3 +96,31 @@ func adminBoundary(next http.Handler) http.Handler {
 		next.ServeHTTP(w, r)
 	})
 }
+
+// ready reports whether each configured route has at least one eligible
+// upstream. With no active health check, eligibility is policy state rather
+// than a positive connectivity test; healthz remains process liveness.
+func (g *Gateway) ready(w http.ResponseWriter, r *http.Request) {
+	now := time.Now()
+	status := http.StatusOK
+	missing := []string{}
+	for _, rt := range g.routes {
+		ok := false
+		for _, ep := range rt.pool.endpoints {
+			if ep.available(now) {
+				ok = true
+				break
+			}
+		}
+		if !ok {
+			status = http.StatusServiceUnavailable
+			missing = append(missing, rt.config.Name)
+		}
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	json.NewEncoder(w).Encode(struct {
+		Ready             bool     `json:"ready"`
+		UnavailableRoutes []string `json:"unavailable_routes"`
+	}{status == http.StatusOK, missing})
+}

@@ -14,14 +14,15 @@ import (
 )
 
 type Config struct {
-	Listen       string        `json:"listen"`
-	AdminListen  string        `json:"admin_listen"`
-	MaxBodyBytes int64         `json:"max_body_bytes"`
-	MaxInFlight  int           `json:"max_in_flight"`
-	MaxClients   int           `json:"max_clients"`
-	EdgeRate     RateConfig    `json:"edge_rate"`
-	Routes       []RouteConfig `json:"routes"`
-	TLS          *TLSConfig    `json:"tls,omitempty"`
+	Listen            string        `json:"listen"`
+	AdminListen       string        `json:"admin_listen"`
+	MaxBodyBytes      int64         `json:"max_body_bytes"`
+	MaxInFlight       int           `json:"max_in_flight"`
+	MaxClients        int           `json:"max_clients"`
+	EdgeRate          RateConfig    `json:"edge_rate"`
+	Routes            []RouteConfig `json:"routes"`
+	TLS               *TLSConfig    `json:"tls,omitempty"`
+	TrustedProxyCIDRs []string      `json:"trusted_proxy_cidrs,omitempty"`
 }
 
 type RateConfig struct {
@@ -30,19 +31,20 @@ type RateConfig struct {
 }
 
 type RouteConfig struct {
-	Name        string         `json:"name"`
-	Prefix      string         `json:"prefix"`
-	Upstream    string         `json:"upstream,omitempty"`
-	Upstreams   []string       `json:"upstreams,omitempty"`
-	Health      *HealthConfig  `json:"health,omitempty"`
-	Breaker     *BreakerConfig `json:"breaker,omitempty"`
-	StripPrefix bool           `json:"strip_prefix"`
-	APIKeyEnv   string         `json:"api_key_env,omitempty"`
-	APIKeyEnvs  []string       `json:"api_key_envs,omitempty"`
-	MaxInFlight int            `json:"max_in_flight,omitempty"`
-	Methods     []string       `json:"methods,omitempty"`
-	Timeout     string         `json:"timeout"`
-	Rate        RateConfig     `json:"rate"`
+	Name               string         `json:"name"`
+	Prefix             string         `json:"prefix"`
+	Upstream           string         `json:"upstream,omitempty"`
+	Upstreams          []string       `json:"upstreams,omitempty"`
+	Health             *HealthConfig  `json:"health,omitempty"`
+	Breaker            *BreakerConfig `json:"breaker,omitempty"`
+	StripPrefix        bool           `json:"strip_prefix"`
+	APIKeyEnv          string         `json:"api_key_env,omitempty"`
+	APIKeyEnvs         []string       `json:"api_key_envs,omitempty"`
+	MaxInFlight        int            `json:"max_in_flight,omitempty"`
+	AllowedClientCIDRs []string       `json:"allowed_client_cidrs,omitempty"`
+	Methods            []string       `json:"methods,omitempty"`
+	Timeout            string         `json:"timeout"`
+	Rate               RateConfig     `json:"rate"`
 }
 
 type TLSConfig struct {
@@ -149,6 +151,9 @@ func (c *Config) Validate() error {
 	if c.TLS != nil && (c.TLS.CertFile == "" || c.TLS.KeyFile == "") {
 		return fmt.Errorf("tls requires both cert_file and key_file")
 	}
+	if _, err := parseCIDRs(c.TrustedProxyCIDRs, true); err != nil {
+		return fmt.Errorf("trusted_proxy_cidrs: %w", err)
+	}
 	totalTargets := 0
 	names := map[string]bool{}
 	prefixes := map[string]bool{}
@@ -232,6 +237,9 @@ func (c *Config) Validate() error {
 		t, err := time.ParseDuration(r.Timeout)
 		if err != nil || t < 100*time.Millisecond || t > 120*time.Second {
 			return fmt.Errorf("route %s: timeout must be 100ms-120s", r.Name)
+		}
+		if _, err := parseCIDRs(r.AllowedClientCIDRs, false); err != nil {
+			return fmt.Errorf("route %s: %w", r.Name, err)
 		}
 		if r.MaxInFlight < 0 || r.MaxInFlight > c.MaxInFlight {
 			return fmt.Errorf("route %s: max_in_flight must not exceed global limit", r.Name)

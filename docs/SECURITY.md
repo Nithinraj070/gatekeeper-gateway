@@ -9,7 +9,7 @@ for a public service.
 | Threat | Mitigation | Remaining risk |
 |---|---|---|
 | Arbitrary forwarding destinations | Administrator-configured HTTP(S) upstreams, absolute-form requests and CONNECT rejected; environment proxy ignored | A malicious administrator or compromised config can choose harmful destinations |
-| Spoofed network identity | Client socket IP; incoming X-Forwarded-* and Forwarded identity claims discarded before reconstruction | Shared IPs, edge proxy identity, distributed abuse |
+| Spoofed network identity | Client socket IP by default; optional explicit trusted proxy chain; sanitized forwarding headers | Incorrect trusted proxy configuration, shared IPs, distributed abuse |
 | Unauthorized route access | Required environment secret, constant-time hash comparison, duplicate key headers rejected | Secret theft, shared identity, missing per-user authorization; rotation requires restart |
 | Unbounded request state | Body/concurrency limits, bounded per-client buckets, server/header/deadline limits | Upstream response volume, resource contention, real DDoS, memory overhead |
 | Secret exposure in gateway logs | Route labels and status only, no URLs, bodies, headers, or upstream error text | Upstream/application logs and response content are outside control |
@@ -25,6 +25,10 @@ for a public service.
   them without independent authentication.
 - Treat upstream configuration, environment secrets and executable images as
   trusted. Never store real keys in Git.
+- Trust only the exact network ranges of proxies under your control that append
+  a verified source IP to X-Forwarded-For. Untrusted socket peers cannot override
+  identity headers. The gateway discards farther-left claims once it reaches the
+  first untrusted hop; malformed nearest trusted-chain hops are rejected.
 - Rate limiting is process-local; do not assume a limit applies across replicas.
 - If exposing upstream application credentials, use TLS to trusted upstreams and
   do not let them echo those credentials. The gateway strips its own X-Api-Key,

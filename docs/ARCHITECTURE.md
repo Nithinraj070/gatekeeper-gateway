@@ -2,13 +2,14 @@
 
 ## Request flow
 
-1. Assign a cryptographically random request ID and apply the shared per-IP
+1. Assign a cryptographically random request ID, determine effective identity
+   from the socket (or a narrowly configured trusted proxy chain), and apply the shared per-IP
    edge token bucket before handling route authentication. Invalid requests
    still consume edge tokens.
 2. Reject ambiguous paths, unsupported proxy-form targets and malformed queries.
    Select the longest matching path segment prefix. No arbitrary destination
    is constructed from request input.
-3. Enforce the configured method set, reject upgrades and compare the required
+3. Enforce the configured method set and optional client CIDRs, reject upgrades and compare the required
    X-Api-Key hash. Then spend the selected route's per-IP token.
 4. Acquire an optional route slot and global nonblocking concurrency slot. Validate and buffer the
    bounded input body; oversized requests are rejected before upstream writes.
@@ -16,7 +17,7 @@
    standard-library ReverseProxy. Rebuild ordinary forwarding headers and
    remove gateway credentials. Keep normal application auth headers.
 6. Record status and duration when a request finishes. A single process-local
-   counter set drives both the Prometheus exposition and embedded dashboard.
+   counter set, discrete latency bins and upstream outcomes drive the Prometheus exposition and embedded dashboard.
 
 ## Design choices
 
