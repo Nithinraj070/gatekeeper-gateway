@@ -17,7 +17,7 @@ security appliance. It is unrelated to the OPA Gatekeeper project.
 - Admission control, bounded request bodies, upstream deadlines and clear 502/504 errors.
 - Request IDs and structured access logs: route, method, status, duration, response
   bytes; no query, body, API key, or authorization values.
-- Local admin health endpoint and Prometheus-compatible counters on a separate
+- Live local dashboard, health endpoint and Prometheus-compatible counters on a separate
   loopback listener.
 - Configuration validation, graceful shutdown, sample service, Docker recipe,
   integration tests and cross-platform build workflow.
@@ -53,7 +53,7 @@ go run ./cmd/demo
 Terminal 2 (macOS/Linux):
 
 ```sh
-export GATEKEEPER_DEMO_KEY="$(python3 -c 'import secrets; print(secrets.token_hex(32))')"
+export GATEKEEPER_DEMO_KEY="local-demo-key-not-for-production"
 go run ./cmd/gatekeeper -config configs/gatekeeper.json -check
 go run ./cmd/gatekeeper -config configs/gatekeeper.json
 ```
@@ -61,37 +61,34 @@ go run ./cmd/gatekeeper -config configs/gatekeeper.json
 Windows PowerShell, terminal 2:
 
 ```powershell
-$env:GATEKEEPER_DEMO_KEY = [guid]::NewGuid().ToString("N") + [guid]::NewGuid().ToString("N")
+$env:GATEKEEPER_DEMO_KEY = "local-demo-key-not-for-production"
 go run ./cmd/gatekeeper -config configs/gatekeeper.json -check
 go run ./cmd/gatekeeper -config configs/gatekeeper.json
 ```
 
-Run a request from a third terminal using the same secret (for a demo only; avoid
-pasting real production keys into command history):
+Run a request from a third terminal using the same synthetic demo key (for local testing only; never use it in production):
 
 ```sh
 curl -i http://127.0.0.1:8080/api/hello
-curl -i -H "X-Api-Key: $GATEKEEPER_DEMO_KEY" http://127.0.0.1:8080/api/hello
-curl -i -H "X-Api-Key: $GATEKEEPER_DEMO_KEY" http://127.0.0.1:8080/api/slow
+curl -i -H "X-Api-Key: local-demo-key-not-for-production" http://127.0.0.1:8080/api/hello
+curl -i -H "X-Api-Key: local-demo-key-not-for-production" http://127.0.0.1:8080/api/slow
 curl http://127.0.0.1:9090/metrics
 ```
 
-For PowerShell use `curl.exe` and `$env:GATEKEEPER_DEMO_KEY`. Export or set
-the same temporary demo key in that terminal first, or stop the gateway and use
-an identical test key in both terminals. Expected outcomes: 401, 200, 504 and
+For PowerShell use `curl.exe`. Open [the local dashboard](http://127.0.0.1:9090/) in your browser to see request counts update. Expected outcomes: 401, 200, 504 and
 the metrics exposition. Send five quick authenticated requests to see the
-burst limit (4 concurrent/immediate tokens at the start; refill is time-based).
+burst limit (four immediately available tokens at the start; refill is time-based).
 
 ### Docker
 
-From the repository root, set GATEKEEPER_DEMO_KEY in the shell, then:
+From the repository root, set GATEKEEPER_DEMO_KEY in the shell to a local test key, then:
 
 ```sh
 docker compose up --build
 ```
 
 The gateway binds only to host loopback port 8080. The demo upstream is on
-the private Compose network. The admin listener is deliberately not published.
+the private Compose network. The admin listener and dashboard are deliberately not published.
 Docker is an additional packaging path; see verification status for local
 container-test coverage.
 

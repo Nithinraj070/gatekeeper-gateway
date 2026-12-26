@@ -20,7 +20,7 @@ for a public service.
 - Keep the public listener loopback during development. A production edge must
   terminate TLS securely, restrict access to the gateway and upstreams, and
   handle infrastructure-level denial of service.
-- Admin endpoints are unauthenticated but bound to loopback only. Local users
+- Admin endpoints are unauthenticated but bound to loopback only. A loopback Host check rejects common DNS-rebinding attempts; this is not authentication. Local users
   or processes can access them. Do not use a tunnel or reverse proxy to expose
   them without independent authentication.
 - Treat upstream configuration, environment secrets and executable images as

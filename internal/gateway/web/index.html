@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Gatekeeper | Local control plane</title>
+  <link rel="stylesheet" href="/app.css">
+  <script src="/app.js" defer></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand"><span class="logo" aria-hidden="true">G</span><div><strong>GATEKEEPER</strong><small>LOCAL CONTROL PLANE</small></div></div>
+    <div class="health" role="status"><span id="health-dot" class="dot"></span><span id="health-text">Connecting</span></div>
+  </header>
+  <main>
+    <div class="eyebrow">HTTP GATEWAY / OVERVIEW</div>
+    <h1>Traffic overview<span>.</span></h1>
+    <p class="subtitle">Every request, refusal and upstream failure. Live, local, and free from payload data.</p>
+    <section class="cards" aria-label="Live traffic counters">
+      <article><label> TOTAL REQUESTS</label><strong id="total">0</strong><small>Completed requests</small></article>
+      <article><label> REQUESTS / SEC</label><strong id="rps">—</strong><small>Observed polling interval</small></article>
+      <article><label> 4XX / 5XX</label><strong id="errors">0 / 0</strong><small>Client and server responses</small></article>
+      <article><label> IN FLIGHT</label><strong id="active">0 / 0</strong><small>Admitted requests</small></article>
+    </section>
+    <section class="panel">
+      <div class="panelhead"><div><h2>Traffic composition</h2><p>Completed responses by HTTP status class</p></div><span class="tag" id="uptime">UPTIME —</span></div>
+      <div class="bar" id="composition" aria-label="Response status distribution"></div>
+      <div class="legend">
+        <span><i class="c2"></i>2xx <b id="c2">0</b></span>
+        <span><i class="c3"></i>3xx <b id="c3">0</b></span>
+        <span><i class="c4"></i>4xx <b id="c4">0</b></span>
+        <span><i class="c5"></i>5xx <b id="c5">0</b></span>
+      </div>
+    </section>
+    <section class="panel">
+      <div class="panelhead"><div><h2>Route health</h2><p>Live counts, outcomes and mean request latency</p></div><a href="/metrics">Prometheus ↗</a></div>
+      <div class="tablewrap"><table><thead><tr><th>Route</th><th>Requests</th><th>2xx</th><th>4xx</th><th>5xx</th><th>Mean latency</th></tr></thead><tbody id="routes"></tbody></table></div>
+      <p id="empty" class="empty">Waiting for the gateway...</p>
+    </section>
+    <footer>Process-local metrics · Reset on restart · Admin listener is loopback-only · v0.1</footer>
+  </main>
+</body>
+</html>

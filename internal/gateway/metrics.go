@@ -22,12 +22,18 @@ func (m *metric) observe(status int, nanos uint64) {
 
 func (g *Gateway) AdminHandler() http.Handler {
 	mux := http.NewServeMux()
+	mux.HandleFunc("GET /{$}", asset("index.html"))
+	mux.HandleFunc("GET /app.css", asset("app.css"))
+	mux.HandleFunc("GET /app.js", asset("app.js"))
+	mux.HandleFunc("GET /api/stats", g.stats)
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/plain")
 		fmt.Fprintln(w, "ok")
 	})
 	mux.HandleFunc("GET /metrics", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/plain; version=0.0.4; charset=utf-8")
+		fmt.Fprintln(w, "# HELP gatekeeper_in_flight Current admitted requests.\n# TYPE gatekeeper_in_flight gauge")
+		fmt.Fprintf(w, "gatekeeper_in_flight %d\n", len(g.inflight))
 		fmt.Fprintln(w, "# HELP gatekeeper_requests_total Completed gateway requests by route.\n# TYPE gatekeeper_requests_total counter")
 		for _, rt := range g.routes {
 			fmt.Fprintf(w, "gatekeeper_requests_total{route=%q} %d\n", rt.config.Name, rt.metric.requests.Load())
@@ -48,5 +54,5 @@ func (g *Gateway) AdminHandler() http.Handler {
 		}
 		fmt.Fprintf(w, "gatekeeper_request_duration_seconds_sum{route=\"_unmatched\"} %.9f\n", float64(g.unmatched.nanoseconds.Load())/1e9)
 	})
-	return mux
+	return adminBoundary(mux)
 }

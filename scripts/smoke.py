@@ -89,6 +89,9 @@ def main():
                 assert call(public,"/missing",key)[0]==404
                 assert b'gatekeeper_responses_total{route="demo",class="5xx"} 1' in call(admin,"/metrics")[1]
                 assert call(public,"/metrics")[0]==404
+                assert b"Traffic overview" in call(admin,"/")[1]
+                assert call(admin,"/app.js")[0]==200
+                assert len(json.loads(call(admin,"/api/stats")[1])["routes"])==3
                 print("PASS: binaries, authentication, routing, echo, body limit, timeout, rate limit, metrics")
                 procs[-1].terminate()
                 assert procs[-1].wait(timeout=15)==0 or os.name=="nt"

@@ -239,7 +239,7 @@ func TestMetricsAndHealth(t *testing.T) {
 	wantStatus(t, request(g, "GET", "/api", "", nil), 204)
 	wantStatus(t, request(g, "GET", "/missing", "", nil), 404)
 	w := httptest.NewRecorder()
-	g.AdminHandler().ServeHTTP(w, httptest.NewRequest("GET", "/metrics", nil))
+	g.AdminHandler().ServeHTTP(w, httptest.NewRequest("GET", "http://127.0.0.1:9090/metrics", nil))
 	wantStatus(t, w, 200)
 	for _, line := range []string{`gatekeeper_requests_total{route="api"} 1`, `gatekeeper_requests_total{route="_unmatched"} 1`, `gatekeeper_responses_total{route="_unmatched",class="4xx"} 1`} {
 		if !strings.Contains(w.Body.String(), line) {
@@ -247,7 +247,7 @@ func TestMetricsAndHealth(t *testing.T) {
 		}
 	}
 	w = httptest.NewRecorder()
-	g.AdminHandler().ServeHTTP(w, httptest.NewRequest("GET", "/healthz", nil))
+	g.AdminHandler().ServeHTTP(w, httptest.NewRequest("GET", "http://127.0.0.1:9090/healthz", nil))
 	wantStatus(t, w, 200)
 	wantStatus(t, request(g, "GET", "/metrics", "", nil), 404)
 }
@@ -312,4 +312,76 @@ func TestEdgeRateLimitsUnauthorizedAttempts(t *testing.T) {
 	wantStatus(t, request(g, "GET", "/api", "wrong", nil), 401)
 	wantStatus(t, request(g, "GET", "/api", "wrong", nil), 401)
 	wantStatus(t, request(g, "GET", "/api", testKey, nil), 429)
+}
+
+func TestConcurrentRateLimit(t *testing.T) {
+	var hits atomic.Int32
+	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { hits.Add(1); w.WriteHeader(204) }))
+	defer up.Close()
+	c := configFor(up.URL)
+	c.Routes[0].Rate = RateConfig{0.01, 12}
+	c.MaxInFlight = 128
+	g := build(t, c, nil)
+	var wg sync.WaitGroup
+	var accepted, rejected atomic.Int32
+	for i := 0; i < 100; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			w := request(g, "GET", "/api", "", nil)
+			switch w.Code {
+			case 204:
+				accepted.Add(1)
+			case 429:
+				rejected.Add(1)
+			default:
+				t.Errorf("unexpected status %d", w.Code)
+			}
+		}()
+	}
+	wg.Wait()
+	if accepted.Load() != 12 || rejected.Load() != 88 || hits.Load() != 12 {
+		t.Fatalf("wrong burst under contention: accepted=%d rejected=%d upstream=%d", accepted.Load(), rejected.Load(), hits.Load())
+	}
+}
+
+func TestAdminDashboardAndHostBoundary(t *testing.T) {
+	g := build(t, configFor("http://127.0.0.1:1"), nil)
+	for _, p := range []string{"/", "/app.js", "/app.css", "/api/stats", "/metrics", "/healthz"} {
+		t.Run(p, func(t *testing.T) {
+			r := httptest.NewRequest("GET", "http://127.0.0.1:9090"+p, nil)
+			w := httptest.NewRecorder()
+			g.AdminHandler().ServeHTTP(w, r)
+			wantStatus(t, w, 200)
+			if !strings.Contains(w.Header().Get("Content-Security-Policy"), "default-src 'none'") || w.Header().Get("Cache-Control") != "no-store" {
+				t.Fatal("missing local admin security headers")
+			}
+			if p == "/api/stats" {
+				var s Stats
+				if err := json.Unmarshal(w.Body.Bytes(), &s); err != nil {
+					t.Fatal(err)
+				}
+				if len(s.Routes) != 2 || s.Routes[0].Name != "api" || s.MaxInFlight != 64 {
+					t.Fatal("unexpected route snapshot")
+				}
+			}
+			if p == "/" && !strings.Contains(w.Body.String(), "Traffic overview") {
+				t.Fatal("dashboard HTML missing")
+			}
+		})
+	}
+	r := httptest.NewRequest("GET", "http://example.com/api/stats", nil)
+	w := httptest.NewRecorder()
+	g.AdminHandler().ServeHTTP(w, r)
+	wantStatus(t, w, 403)
+	w = httptest.NewRecorder()
+	g.AdminHandler().ServeHTTP(w, httptest.NewRequest("POST", "http://localhost/api/stats", nil))
+	wantStatus(t, w, 405)
+}
+
+func TestTLSUpstreamRejectsUntrustedCertificate(t *testing.T) {
+	up := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(200) }))
+	defer up.Close()
+	g := build(t, configFor(up.URL), nil)
+	wantStatus(t, request(g, "GET", "/api", "", nil), 502)
 }

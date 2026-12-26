@@ -41,6 +41,7 @@ type Gateway struct {
 	unmatched metric
 	logger    *slog.Logger
 	transport *http.Transport
+	started   time.Time
 }
 
 func New(c Config, logger *slog.Logger) (*Gateway, error) {
@@ -59,7 +60,7 @@ func New(c Config, logger *slog.Logger) (*Gateway, error) {
 		ExpectContinueTimeout: time.Second, MaxResponseHeaderBytes: 1 << 20,
 		DisableCompression: true,
 	}
-	g := &Gateway{config: c, edge: newLimiter(c.EdgeRate, c.MaxClients), inflight: make(chan struct{}, c.MaxInFlight), logger: logger, transport: transport}
+	g := &Gateway{config: c, edge: newLimiter(c.EdgeRate, c.MaxClients), inflight: make(chan struct{}, c.MaxInFlight), logger: logger, transport: transport, started: time.Now()}
 	for _, rc := range c.Routes {
 		rc.Methods = append([]string(nil), rc.Methods...)
 		target, _ := url.Parse(rc.Upstream)
