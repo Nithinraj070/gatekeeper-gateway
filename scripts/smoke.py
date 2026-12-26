@@ -87,7 +87,7 @@ def main():
                 procs.append(subprocess.Popen([str(Path(args.demo).resolve()),"-listen",f"127.0.0.1:{demo_port}"],stdout=dlog,stderr=dlog))
                 wait_ready(demo,"/hello",procs)
                 subprocess.run([str(Path(args.gateway).resolve()),"-config",str(cfg),"-check"],env=env,check=True)
-                procs.append(subprocess.Popen([str(Path(args.gateway).resolve()),"-config",str(cfg)],env=env,stdout=glog,stderr=glog))
+                procs.append(subprocess.Popen([str(Path(args.gateway).resolve()),"-config",str(cfg),"-reload-interval","1s"],env=env,stdout=glog,stderr=glog))
                 wait_ready(admin,"/healthz",procs)
                 assert public_call("/api/hello")[0]==401
                 status,body,headers=public_call("/api/hello",key)
@@ -105,7 +105,21 @@ def main():
                 assert b"Traffic overview" in call(admin,"/")[1]
                 assert call(admin,"/app.js")[0]==200
                 assert len(json.loads(call(admin,"/api/stats")[1])["routes"])==3
-                print("PASS: binaries, authentication, routing, echo, body limit, timeout, rate limit, metrics")
+                # Invalid revision must not replace active policy.
+                cfg.write_text("{invalid",encoding="utf-8")
+                time.sleep(1.1)
+                assert public_call("/api/hello",key)[0]==200
+                config["routes"][0]["prefix"]="/changed"
+                cfg.write_text(json.dumps(config),encoding="utf-8")
+                deadline=time.monotonic()+5
+                while time.monotonic()<deadline:
+                    if public_call("/changed/hello",key)[0]==200:
+                        break
+                    time.sleep(.2)
+                else:
+                    raise AssertionError("config reload did not activate new route")
+                assert public_call("/api/hello",key)[0]==404
+                print("PASS: binaries, auth, routing, echo, body cap, timeout, rate limiting, metrics, safe reload")
                 procs[-1].terminate()
                 assert procs[-1].wait(timeout=15)==0 or os.name=="nt"
             finally:

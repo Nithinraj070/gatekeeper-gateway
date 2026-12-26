@@ -29,6 +29,9 @@ for a public service.
   a verified source IP to X-Forwarded-For. Untrusted socket peers cannot override
   identity headers. The gateway discards farther-left claims once it reaches the
   first untrusted hop; malformed nearest trusted-chain hops are rejected.
+- Treat the optional configuration watcher as a trusted administrative channel.
+  Only trusted service operators should be able to write the file. Valid policy
+  replacements reset quotas/metrics and require fresh active health probes.
 - Rate limiting is process-local; do not assume a limit applies across replicas.
 - If exposing upstream application credentials, use TLS to trusted upstreams and
   do not let them echo those credentials. The gateway strips its own X-Api-Key,

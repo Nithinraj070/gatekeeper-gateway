@@ -23,20 +23,24 @@ func main() {
 	file := flag.String("config", "configs/gatekeeper.json", "JSON configuration path")
 	check := flag.Bool("check", false, "validate configuration and required environment secrets, then exit")
 	show := flag.Bool("version", false, "print version and exit")
+	reload := flag.Duration("reload-interval", 0, "poll configuration file for policy changes (0 disables; 1s-1m)")
 	flag.Parse()
 	if *show {
 		fmt.Println(version)
 		return
 	}
 	logger := slog.New(slog.NewJSONHandler(os.Stderr, nil))
-	if err := run(*file, *check, logger); err != nil {
+	if err := run(*file, *check, *reload, logger); err != nil {
 		logger.Error("gatekeeper stopped", "error", err.Error())
 		os.Exit(1)
 	}
 }
 
-func run(file string, check bool, logger *slog.Logger) error {
-	c, err := gateway.ReadConfig(file)
+func run(file string, check bool, reload time.Duration, logger *slog.Logger) error {
+	if reload != 0 && (reload < time.Second || reload > time.Minute) {
+		return fmt.Errorf("reload interval must be 0 or 1s-1m")
+	}
+	c, fingerprint, err := gateway.ReadConfigSnapshot(file)
 	if err != nil {
 		return err
 	}
@@ -44,7 +48,14 @@ func run(file string, check bool, logger *slog.Logger) error {
 	if err != nil {
 		return err
 	}
-	defer g.Close()
+	var runtime *gateway.Runtime
+	defer func() {
+		if runtime == nil {
+			g.Close()
+		} else {
+			runtime.Close()
+		}
+	}()
 	var tlsConfig *tls.Config
 	if c.TLS != nil {
 		pair, err := tls.LoadX509KeyPair(c.TLS.CertFile, c.TLS.KeyFile)
@@ -67,11 +78,12 @@ func run(file string, check bool, logger *slog.Logger) error {
 		return err
 	}
 	defer admin.Close()
-	publicServer := &http.Server{Handler: g, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 20 * time.Second, WriteTimeout: 145 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 32 << 10, TLSConfig: tlsConfig}
-	adminServer := &http.Server{Handler: g.AdminHandler(), ReadHeaderTimeout: 2 * time.Second, ReadTimeout: 5 * time.Second, WriteTimeout: 5 * time.Second, IdleTimeout: 30 * time.Second, MaxHeaderBytes: 8 << 10}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	g.StartHealthChecks(ctx)
+	runtime = gateway.NewRuntime(ctx, g)
+	runtime.WatchFile(file, reload, fingerprint)
+	publicServer := &http.Server{Handler: runtime, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 20 * time.Second, WriteTimeout: 145 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 32 << 10, TLSConfig: tlsConfig}
+	adminServer := &http.Server{Handler: runtime.AdminHandler(), ReadHeaderTimeout: 2 * time.Second, ReadTimeout: 5 * time.Second, WriteTimeout: 5 * time.Second, IdleTimeout: 30 * time.Second, MaxHeaderBytes: 8 << 10}
 	errs := make(chan error, 2)
 	go func() {
 		if tlsConfig != nil {

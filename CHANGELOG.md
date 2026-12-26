@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.3.0 (development)
+
+- Atomic validated local policy reload, with in-flight requests retained on their original generation.
+- CLI smoke tests cover invalid configuration recovery and a valid route switch, over HTTP and HTTPS.
+
 ## 0.2.0 (development)
 
 - Round-robin upstream pools, opt-in active health checks and generation-safe passive circuit breakers.

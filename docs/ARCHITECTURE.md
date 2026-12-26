@@ -22,7 +22,7 @@
 ## Design choices
 
 - **Fixed JSON configuration:** explicit routes reduce destination ambiguity and
-  make tests reproducible. Changes require restart; hot reload is deferred.
+  make tests reproducible. Optional local polling atomically replaces validated policy generations. Listener and TLS changes require restart.
 - **Token bucket:** refill with elapsed time and cap at burst. A mutex serializes
   a limiter's state. The map has a hard client cap and only fully refilled idle
   buckets are evictable. If capacity is exhausted, unknown clients are refused.
@@ -53,6 +53,16 @@ single half-open request is admitted after cooldown. Active health checks are
 cancellable, never follow redirects, and start in the unverified/unavailable state.
 When every endpoint is unavailable the gateway returns 503; it does not send the
 same request to a second endpoint after a failure.
+
+## Configuration generations
+
+An optional bounded polling watcher hashes the local config file. A complete
+valid revision creates a new Gateway and atomically replaces the current one.
+Requests acquire a reference to the active generation and release it on return.
+Retired generations are disposed only after their last active request completes;
+health workers are cancelled and idle connections closed. Invalid configurations
+leave the active generation intact. Metrics, limits and health state reset on
+replacement; listener addresses and TLS certificate changes still require restart.
 
 ## Scope
 

@@ -1,6 +1,8 @@
 package gateway
 
 import (
+	"bytes"
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -82,26 +84,35 @@ var validName = regexp.MustCompile(`^[a-zA-Z][a-zA-Z0-9_-]{0,63}$`)
 var validEnv = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 
 func ReadConfig(filename string) (Config, error) {
+	c, _, err := ReadConfigSnapshot(filename)
+	return c, err
+}
+
+func ReadConfigSnapshot(filename string) (Config, [sha256.Size]byte, error) {
 	f, err := os.Open(filename)
 	if err != nil {
-		return Config{}, err
+		return Config{}, [sha256.Size]byte{}, err
 	}
 	defer f.Close()
-	limited := &io.LimitedReader{R: f, N: 1<<20 + 1}
-	d := json.NewDecoder(limited)
+	data, err := io.ReadAll(io.LimitReader(f, 1<<20+1))
+	if err != nil {
+		return Config{}, [sha256.Size]byte{}, err
+	}
+	sum := sha256.Sum256(data)
+	if len(data) > 1<<20 {
+		return Config{}, sum, fmt.Errorf("config: exceeds 1 MiB")
+	}
+	d := json.NewDecoder(bytes.NewReader(data))
 	d.DisallowUnknownFields()
 	var c Config
 	if err := d.Decode(&c); err != nil {
-		return c, fmt.Errorf("config: %w", err)
+		return c, sum, fmt.Errorf("config: %w", err)
 	}
 	var extra any
 	if err := d.Decode(&extra); err != io.EOF {
-		return c, fmt.Errorf("config: expected one JSON object")
+		return c, sum, fmt.Errorf("config: expected one JSON object")
 	}
-	if limited.N == 0 {
-		return c, fmt.Errorf("config: exceeds 1 MiB")
-	}
-	return c, c.Validate()
+	return c, sum, c.Validate()
 }
 
 func (c *Config) Validate() error {

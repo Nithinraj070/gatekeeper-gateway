@@ -3,7 +3,7 @@
 A focused, dependency-free Go HTTP API gateway with explicit route policies,
 bounded resource usage and explainable request outcomes.
 
-**Status:** v0.2 development milestone. This is a working, tested prototype, not a production
+**Status:** v0.3 development milestone. This is a working, tested prototype, not a production
 security appliance. It is unrelated to the OPA Gatekeeper project.
 
 ## What it does
@@ -23,7 +23,7 @@ security appliance. It is unrelated to the OPA Gatekeeper project.
   bytes; no query, body, API key, or authorization values.
 - Live local dashboard, liveness/readiness endpoints and Prometheus-compatible counters, per-upstream outcomes and latency histograms on a separate
   loopback listener.
-- Configuration validation, graceful shutdown, sample service, Docker recipe,
+- Configuration validation, optional atomic policy reload, graceful shutdown, sample service, Docker recipe,
   integration tests and cross-platform build workflow.
 
 ## Architecture
@@ -139,6 +139,13 @@ Use a valid certificate from your deployment environment and never commit its
 private key. Admin remains HTTP on loopback. Certificate/key validation is
 included in `-check`.
 
+Enable optional safe policy reload with `-reload-interval 2s`. Gatekeeper polls
+the local JSON file, retains the last valid policy if a revision is invalid, and
+swaps only after validation. In-flight requests keep their old policy. Listener
+addresses and TLS certificate configuration require restart; counters, limiter
+state and active health verification restart at reload. Newly checked pools may
+briefly return 503 until their first successful probes.
+
  Routing rejects ambiguous
 paths (dot segments, duplicate slashes, semicolons, double encoding, and
 noncanonical escapes) and malformed query strings. It does not forward absolute
@@ -192,7 +199,7 @@ for the actual recorded checks and limitations.
 
 - Benchmark representative workloads and document memory/latency tradeoffs.
 - Authenticated remote administration and a production deployment profile.
-- Atomic policy configuration reload and distributed quotas.
+- Distributed quotas and state-preserving configuration reload.
 - Richer telemetry and configurable load-balancing strategies.
 
 Contributions should include tests, documentation and a clearly defined threat
