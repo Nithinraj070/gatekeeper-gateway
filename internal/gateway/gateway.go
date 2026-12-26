@@ -1,0 +1,321 @@
+package gateway
+
+import (
+	"bytes"
+	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"crypto/subtle"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"net"
+	"net/http"
+	"net/http/httputil"
+	"net/url"
+	"os"
+	"sort"
+	"strconv"
+	"strings"
+	"time"
+)
+
+type Route struct {
+	config      RouteConfig
+	timeout     time.Duration
+	key         [sha256.Size]byte
+	requiresKey bool
+	limiter     *limiter
+	proxy       *httputil.ReverseProxy
+	metric      metric
+}
+
+type Gateway struct {
+	config    Config
+	routes    []*Route
+	edge      *limiter
+	inflight  chan struct{}
+	unmatched metric
+	logger    *slog.Logger
+	transport *http.Transport
+}
+
+func New(c Config, logger *slog.Logger) (*Gateway, error) {
+	c.Routes = append([]RouteConfig(nil), c.Routes...)
+	if err := c.Validate(); err != nil {
+		return nil, err
+	}
+	if logger == nil {
+		logger = slog.New(slog.NewJSONHandler(io.Discard, nil))
+	}
+	transport := &http.Transport{
+		Proxy:             nil, // never inherit HTTP_PROXY for configured upstreams
+		DialContext:       (&net.Dialer{Timeout: 3 * time.Second, KeepAlive: 30 * time.Second}).DialContext,
+		ForceAttemptHTTP2: true, MaxIdleConns: 128, MaxIdleConnsPerHost: 16,
+		IdleConnTimeout: 60 * time.Second, TLSHandshakeTimeout: 5 * time.Second,
+		ExpectContinueTimeout: time.Second, MaxResponseHeaderBytes: 1 << 20,
+		DisableCompression: true,
+	}
+	g := &Gateway{config: c, edge: newLimiter(c.EdgeRate, c.MaxClients), inflight: make(chan struct{}, c.MaxInFlight), logger: logger, transport: transport}
+	for _, rc := range c.Routes {
+		rc.Methods = append([]string(nil), rc.Methods...)
+		target, _ := url.Parse(rc.Upstream)
+		timeout, _ := time.ParseDuration(rc.Timeout)
+		rt := &Route{config: rc, timeout: timeout, limiter: newLimiter(rc.Rate, c.MaxClients)}
+		if rc.APIKeyEnv != "" {
+			secret, ok := os.LookupEnv(rc.APIKeyEnv)
+			if !ok || len(secret) < 16 || strings.TrimSpace(secret) != secret {
+				return nil, fmt.Errorf("route %s: %s must contain a secret of at least 16 characters", rc.Name, rc.APIKeyEnv)
+			}
+			rt.requiresKey = true
+			rt.key = sha256.Sum256([]byte(secret))
+		}
+		rt.proxy = &httputil.ReverseProxy{
+			Transport: transport,
+			Rewrite: func(p *httputil.ProxyRequest) {
+				if rc.StripPrefix && rc.Prefix != "/" {
+					p.Out.URL.Path = strings.TrimPrefix(p.Out.URL.Path, rc.Prefix)
+					if p.Out.URL.Path == "" {
+						p.Out.URL.Path = "/"
+					}
+					p.Out.URL.RawPath = ""
+				}
+				p.SetURL(target)
+				for h := range p.Out.Header {
+					if strings.HasPrefix(strings.ToLower(h), "x-forwarded-") {
+						p.Out.Header.Del(h)
+					}
+				}
+				p.SetXForwarded()
+				for _, h := range []string{"X-Api-Key", "Proxy-Authorization", "Forwarded", "X-Original-URL", "X-Rewrite-URL", "X-Real-IP"} {
+					p.Out.Header.Del(h)
+				}
+				p.Out.Header.Set("X-Request-ID", requestID(p.In.Context()))
+				p.Out.Trailer = nil
+				p.Out.Header.Del("Trailer")
+			},
+			ModifyResponse: func(resp *http.Response) error {
+				resp.Header.Del("X-Request-ID")
+				resp.Header.Del("X-Api-Key")
+				return nil
+			},
+			ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
+				status := http.StatusBadGateway
+				if errors.Is(err, context.DeadlineExceeded) || errors.Is(r.Context().Err(), context.DeadlineExceeded) {
+					status = http.StatusGatewayTimeout
+				}
+				writeError(w, status, requestID(r.Context()))
+			},
+			ErrorLog: slog.NewLogLogger(slog.NewJSONHandler(io.Discard, nil), slog.LevelError),
+		}
+		g.routes = append(g.routes, rt)
+	}
+	sort.Slice(g.routes, func(i, j int) bool { return len(g.routes[i].config.Prefix) > len(g.routes[j].config.Prefix) })
+	return g, nil
+}
+
+func (g *Gateway) Close() { g.transport.CloseIdleConnections() }
+
+type idKey struct{}
+
+func requestID(ctx context.Context) string {
+	value, _ := ctx.Value(idKey{}).(string)
+	return value
+}
+
+func (g *Gateway) findRoute(p string) *Route {
+	for _, route := range g.routes {
+		prefix := route.config.Prefix
+		if prefix == "/" || p == prefix || strings.HasPrefix(p, prefix+"/") {
+			return route
+		}
+	}
+	return nil
+}
+
+func clientIP(r *http.Request) string {
+	host, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil {
+		host = r.RemoteAddr
+	}
+	ip := net.ParseIP(host)
+	if ip == nil {
+		return "unknown"
+	}
+	return ip.String()
+}
+
+func allowedMethod(method string, methods []string) bool {
+	switch method {
+	case "GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS":
+	default:
+		return false
+	}
+	if len(methods) == 0 {
+		return true
+	}
+	for _, m := range methods {
+		if m == method {
+			return true
+		}
+	}
+	return false
+}
+
+func methodList(methods []string) string {
+	if len(methods) == 0 {
+		return "GET, HEAD, POST, PUT, PATCH, DELETE, OPTIONS"
+	}
+	return strings.Join(methods, ", ")
+}
+
+func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	start := time.Now()
+	var idBytes [16]byte
+	if _, err := rand.Read(idBytes[:]); err != nil {
+		writeError(w, http.StatusInternalServerError, "")
+		return
+	}
+	id := hex.EncodeToString(idBytes[:])
+	w.Header().Set("X-Request-ID", id)
+	r = r.WithContext(context.WithValue(r.Context(), idKey{}, id))
+	rw := &statusWriter{ResponseWriter: w}
+	name := "_unmatched"
+	counter := &g.unmatched
+	defer func() {
+		status := rw.status
+		if status == 0 {
+			status = http.StatusOK
+		}
+		elapsed := time.Since(start)
+		counter.observe(status, uint64(elapsed.Nanoseconds()))
+		g.logger.Info("request", "request_id", id, "route", name, "method", safeMethod(r.Method), "status", status, "duration_ms", float64(elapsed.Nanoseconds())/1e6, "response_bytes", rw.bytes)
+	}()
+	ip := clientIP(r)
+	if ok, retry := g.edge.allow(ip, start); !ok {
+		rateError(rw, retry, id)
+		return
+	}
+	if r.URL.IsAbs() || r.URL.Host != "" || !safePath(r.URL.Path) || r.URL.EscapedPath() != (&url.URL{Path: r.URL.Path}).EscapedPath() {
+		writeError(rw, http.StatusBadRequest, id)
+		return
+	}
+	if _, err := url.ParseQuery(r.URL.RawQuery); err != nil {
+		writeError(rw, http.StatusBadRequest, id)
+		return
+	}
+	route := g.findRoute(r.URL.Path)
+	if route == nil {
+		writeError(rw, http.StatusNotFound, id)
+		return
+	}
+	name = route.config.Name
+	counter = &route.metric
+	if !allowedMethod(r.Method, route.config.Methods) || r.Header.Get("Upgrade") != "" {
+		rw.Header().Set("Allow", methodList(route.config.Methods))
+		writeError(rw, http.StatusMethodNotAllowed, id)
+		return
+	}
+	if route.requiresKey {
+		keys := r.Header.Values("X-Api-Key")
+		if len(keys) != 1 {
+			writeError(rw, http.StatusUnauthorized, id)
+			return
+		}
+		hash := sha256.Sum256([]byte(keys[0]))
+		if subtle.ConstantTimeCompare(hash[:], route.key[:]) != 1 {
+			writeError(rw, http.StatusUnauthorized, id)
+			return
+		}
+	}
+	if ok, retry := route.limiter.allow(ip, time.Now()); !ok {
+		rateError(rw, retry, id)
+		return
+	}
+	select {
+	case g.inflight <- struct{}{}:
+		defer func() { <-g.inflight }()
+	default:
+		rw.Header().Set("Retry-After", "1")
+		writeError(rw, http.StatusServiceUnavailable, id)
+		return
+	}
+	if r.ContentLength > g.config.MaxBodyBytes {
+		writeError(rw, http.StatusRequestEntityTooLarge, id)
+		return
+	}
+	if r.Body != nil && r.Body != http.NoBody {
+		reader := http.MaxBytesReader(w, r.Body, g.config.MaxBodyBytes)
+		data, err := io.ReadAll(reader)
+		reader.Close()
+		if err != nil {
+			var tooLarge *http.MaxBytesError
+			if errors.As(err, &tooLarge) {
+				writeError(rw, http.StatusRequestEntityTooLarge, id)
+			} else {
+				writeError(rw, http.StatusBadRequest, id)
+			}
+			return
+		}
+		if len(data) == 0 {
+			r.Body = http.NoBody
+		} else {
+			r.Body = io.NopCloser(bytes.NewReader(data))
+		}
+		r.ContentLength = int64(len(data))
+		r.TransferEncoding = nil
+		r.Trailer = nil
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), route.timeout)
+	defer cancel()
+	route.proxy.ServeHTTP(rw, r.WithContext(ctx))
+}
+
+func safeMethod(m string) string {
+	if allowedMethod(m, nil) {
+		return m
+	}
+	return "OTHER"
+}
+
+func rateError(w http.ResponseWriter, retry int, id string) {
+	w.Header().Set("Retry-After", strconv.Itoa(retry))
+	writeError(w, http.StatusTooManyRequests, id)
+}
+func writeError(w http.ResponseWriter, status int, id string) {
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(struct {
+		Error     string `json:"error"`
+		RequestID string `json:"request_id"`
+	}{http.StatusText(status), id})
+}
+
+type statusWriter struct {
+	http.ResponseWriter
+	status int
+	bytes  int64
+}
+
+func (w *statusWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
+func (w *statusWriter) WriteHeader(n int) {
+	if n >= 200 && w.status != 0 {
+		return
+	}
+	if n >= 200 {
+		w.status = n
+	}
+	w.ResponseWriter.WriteHeader(n)
+}
+func (w *statusWriter) Write(p []byte) (int, error) {
+	if w.status == 0 {
+		w.WriteHeader(http.StatusOK)
+	}
+	n, err := w.ResponseWriter.Write(p)
+	w.bytes += int64(n)
+	return n, err
+}
