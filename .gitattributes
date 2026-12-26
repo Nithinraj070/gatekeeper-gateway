@@ -1,0 +1,5 @@
+# Keep formatting checks identical on Windows and Linux.
+* text=auto eol=lf
+*.exe binary
+*.zip binary
+*.bundle binary
