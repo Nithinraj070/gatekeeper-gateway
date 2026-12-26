@@ -1,0 +1,45 @@
+# Security and deployment boundaries
+
+This repository is an early gateway implementation intended for local evaluation
+and controlled integration tests. Do not use it as the sole security barrier
+for a public service.
+
+## Threats addressed
+
+| Threat | Mitigation | Remaining risk |
+|---|---|---|
+| Arbitrary forwarding destinations | Administrator-configured HTTP(S) upstreams, absolute-form requests and CONNECT rejected; environment proxy ignored | A malicious administrator or compromised config can choose harmful destinations |
+| Spoofed network identity | Client socket IP; incoming X-Forwarded-* and Forwarded identity claims discarded before reconstruction | Shared IPs, edge proxy identity, distributed abuse |
+| Unauthorized route access | Required environment secret, constant-time hash comparison, duplicate key headers rejected | Secret theft, shared identity, missing per-user authorization |
+| Unbounded request state | Body/concurrency limits, bounded per-client buckets, server/header/deadline limits | Upstream response volume, resource contention, real DDoS, memory overhead |
+| Secret exposure in gateway logs | Route labels and status only, no URLs, bodies, headers, or upstream error text | Upstream/application logs and response content are outside control |
+| Path ambiguity | Conservative path validation and segment-aware matching | Upstream-specific interpretation still needs integration tests |
+
+## Operating assumptions
+
+- Keep the public listener loopback during development. A production edge must
+  terminate TLS securely, restrict access to the gateway and upstreams, and
+  handle infrastructure-level denial of service.
+- Admin endpoints are unauthenticated but bound to loopback only. Local users
+  or processes can access them. Do not use a tunnel or reverse proxy to expose
+  them without independent authentication.
+- Treat upstream configuration, environment secrets and executable images as
+  trusted. Never store real keys in Git.
+- Rate limiting is process-local; do not assume a limit applies across replicas.
+- If exposing upstream application credentials, use TLS to trusted upstreams and
+  do not let them echo those credentials. The gateway strips its own X-Api-Key,
+  not unrelated application Authorization or Cookie headers.
+- Review access control for overlapping routes and especially for backends that
+  normalize HTTP paths differently. Upstream Host, redirects, cookies, and
+  application authorization are outside this gateway's policy scope.
+- This project does not inspect payloads for malicious content or provide
+  complete HTTP protocol translation. Upgrade tunneling is intentionally absent.
+- After timeouts, an upstream may already have performed side effects. A 504
+  is not proof of failure/no write; never retry side-effecting requests blindly.
+
+## Reporting security issues
+
+For this early release, avoid posting exploit details or sensitive data in
+public issues. Contact the repository maintainer using GitHub's private security
+advisory reporting option if enabled, or ask for an appropriate private channel.
+No security audit or certification is claimed.
