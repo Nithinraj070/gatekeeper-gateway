@@ -10,7 +10,7 @@ for a public service.
 |---|---|---|
 | Arbitrary forwarding destinations | Administrator-configured HTTP(S) upstreams, absolute-form requests and CONNECT rejected; environment proxy ignored | A malicious administrator or compromised config can choose harmful destinations |
 | Spoofed network identity | Client socket IP by default; optional explicit trusted proxy chain; sanitized forwarding headers | Incorrect trusted proxy configuration, shared IPs, distributed abuse |
-| Unauthorized route access | Required environment secret, constant-time hash comparison, duplicate key headers rejected | Secret theft, shared identity, missing per-user authorization; rotation requires restart |
+| Unauthorized route access | Environment secret or RS256 JWT access-token verification; exact issuer, audience, expiry and optional scopes | Token or key theft, application/record-level authorization, issuer/key compromise, cached revocation delay |
 | Unbounded request state | Body/concurrency limits, bounded per-client buckets, server/header/deadline limits | Upstream response volume, resource contention, real DDoS, memory overhead |
 | Secret exposure in gateway logs | Route labels and status only, no URLs, bodies, headers, or upstream error text | Upstream/application logs and response content are outside control |
 | Path ambiguity | Conservative path validation and segment-aware matching | Upstream-specific interpretation still needs integration tests |
@@ -32,6 +32,11 @@ for a public service.
 - Treat the optional configuration watcher as a trusted administrative channel.
   Only trusted service operators should be able to write the file. Valid policy
   replacements reset quotas/metrics and require fresh active health probes.
+- JWT routes require a trusted HTTPS issuer and manually configured JWKS URL.
+  No token-supplied key URL or embedded key is used. Keep audiences distinct
+  from client IDs used for login tokens, and prefer explicit access-token type
+  `at+jwt`. Key removal takes effect on successful refresh or cache expiration;
+  this is not token introspection or immediate per-token revocation.
 - Rate limiting is process-local; do not assume a limit applies across replicas.
 - If exposing upstream application credentials, use TLS to trusted upstreams and
   do not let them echo those credentials. The gateway strips its own X-Api-Key,
@@ -44,6 +49,8 @@ for a public service.
   complete HTTP protocol translation. Upgrade tunneling is intentionally absent.
 - After timeouts, an upstream may already have performed side effects. A 504
   is not proof of failure/no write; never retry side-effecting requests blindly.
+
+[JWT security and operational behavior](JWT.md) describes token validation and refusal cases.
 
 ## Reporting security issues
 

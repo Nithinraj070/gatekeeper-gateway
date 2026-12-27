@@ -27,6 +27,8 @@ jobs:
         run: |
           unformatted="$(gofmt -l cmd internal)"
           if [ -n "$unformatted" ]; then printf 'Unformatted files:\n%s\n' "$unformatted"; exit 1; fi
+          go mod download
+          go mod verify
           go vet ./...
           go test -count=1 ./...
       - if: runner.os == 'Linux'
@@ -42,7 +44,9 @@ jobs:
           go build -trimpath -o "bin/demo${suffix}" ./cmd/demo
           python scripts/smoke.py --gateway "bin/gatekeeper${suffix}" --demo "bin/demo${suffix}"
       - if: runner.os == 'Linux'
-        run: python scripts/smoke.py --gateway bin/gatekeeper --demo bin/demo --tls
+        run: |
+          python scripts/smoke.py --gateway bin/gatekeeper --demo bin/demo --tls
+          python scripts/jwt_smoke.py --gateway bin/gatekeeper --demo bin/demo
   container:
     runs-on: ubuntu-latest
     steps:

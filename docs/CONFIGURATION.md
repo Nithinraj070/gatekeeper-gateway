@@ -14,6 +14,7 @@ product may not exceed 512 MiB of raw input bytes.
 | upstream | Fixed HTTP or HTTPS URL, optionally with a base path |
 | strip_prefix | Remove matched route prefix before forwarding |
 | api_key_env | Optional environment variable containing a key (minimum 16 bytes; use 32 random bytes or more) |
+| jwt | Optional RS256 bearer-token policy; mutually exclusive with API keys. See [JWT guide](JWT.md). |
 | methods | Allowed subset of GET, HEAD, POST, PUT, PATCH, DELETE, OPTIONS; all listed if omitted |
 | timeout | Deadline for upstream operation, default 10s; 100ms–120s |
 | rate | Token bucket per source IP, {per_second, burst}; omitted or both zero disables route bucket |

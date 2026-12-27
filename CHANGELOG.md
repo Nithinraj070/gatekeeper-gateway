@@ -1,6 +1,13 @@
 # Changelog
 
-## Unreleased
+## 1.1.0
+
+- Add opt-in RS256 JWT access-token authentication, with explicit issuer, audience, expiry, subject, token type and optional route-level OAuth scopes.
+- Fetch keys only from the configured certificate-validated HTTPS JWKS endpoint; bounded cache, key rotation, fetch throttling and fail-closed expiry. No JWT-to-API-key fallback.
+- Pin golang-jwt/jwt v5.4.0 and include its MIT license in binary archives and Docker images.
+- Add live signed-token integration tests for refusal, rotation, key endpoint outage and recovery.
+
+### Reliability hardening
 
 - Reject duplicate JSON object keys, noncanonical field names and excessive nesting during config validation. Use documented lowercase keys.
 - Count upstream body read failures as failed circuit-breaker outcomes, even if response headers were already sent.

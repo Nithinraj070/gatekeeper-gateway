@@ -1,0 +1,20 @@
+{
+  "listen": "127.0.0.1:8080",
+  "admin_listen": "127.0.0.1:9090",
+  "routes": [
+    {
+      "name": "orders",
+      "prefix": "/orders",
+      "upstream": "http://127.0.0.1:8081",
+      "strip_prefix": true,
+      "methods": ["GET"],
+      "timeout": "2s",
+      "jwt": {
+        "issuer": "https://issuer.example.com/",
+        "audience": "https://api.example.com",
+        "jwks_url": "https://issuer.example.com/.well-known/jwks.json",
+        "required_scopes": ["orders:read"]
+      }
+    }
+  ]
+}

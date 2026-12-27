@@ -22,6 +22,8 @@ jobs:
         with:
           python-version: '3.12'
       - run: |
+          go mod download
+          go mod verify
           go vet ./...
           go test -race -count=1 ./...
           mkdir -p bin
@@ -29,6 +31,7 @@ jobs:
           go build -o bin/demo ./cmd/demo
           python scripts/smoke.py --gateway bin/gatekeeper --demo bin/demo
           python scripts/smoke.py --gateway bin/gatekeeper --demo bin/demo --tls
+          python scripts/jwt_smoke.py --gateway bin/gatekeeper --demo bin/demo
       - name: Build and upload release archives
         env:
           TAG: ${{ github.event.release.tag_name }}

@@ -8,7 +8,7 @@
 
 A self-hosted HTTP(S) API gateway written in Go. Put one policy-enforcement
 layer in front of your backend services, with no operational cloud dependency
-and no third-party Go modules.
+and one pinned JWT verification dependency.
 
 [![Release](https://img.shields.io/github/v/release/Nithinraj070/gatekeeper-gateway?style=flat-square&color=16836c)](https://github.com/Nithinraj070/gatekeeper-gateway/releases/latest)
 [![CI](https://github.com/Nithinraj070/gatekeeper-gateway/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/Nithinraj070/gatekeeper-gateway/actions/workflows/ci.yml)
@@ -35,7 +35,7 @@ same routing, authentication, rate limits and failure handling in every service.
 Gatekeeper centralizes these policies in a single Go binary, while keeping
 the upstream application responsible for its own business logic.
 
-- **Control access:** check API keys, client networks and permitted HTTP methods before requests reach your services.
+- **Control access:** check API keys or signed access tokens, client networks and permitted HTTP methods before requests reach your services.
 - **Contain failures:** distribute requests across healthy upstreams, cap concurrency, enforce timeouts and avoid already-failing endpoints.
 - **Know what's happening:** follow request IDs, structured logs, route availability, latency histograms and a live local dashboard.
 - **Stay in control:** configure it with JSON, run it locally or in Docker, and replace valid route policies without interrupting in-flight requests.
@@ -48,7 +48,7 @@ full enterprise service mesh or a certified security appliance.
 | Capability | What's implemented |
 | :--- | :--- |
 | Routing | Longest-prefix, segment-aware routes; optional prefix stripping; fixed HTTP(S) upstreams |
-| Authentication | Environment-backed API keys, multiple valid keys for rotation, method and client CIDR policies |
+| Authentication | Environment-backed API keys or RS256 JWT access tokens, HTTPS JWKS key rotation, route scopes, method and client CIDR policies |
 | Rate limiting | Global and per-route token buckets, bounded client maps, HTTP 429 with retry hints |
 | Load balancing | Round-robin pools of up to 16 upstreams per route |
 | Resilience | Health probes, circuit breakers, per-route and global concurrency caps, body limits, deadlines |
@@ -73,10 +73,10 @@ come from the same running gateway, before and after a real failure.
 
 | Platform | Release package |
 | :--- | :--- |
-| Windows x64 | [Download ZIP](https://github.com/Nithinraj070/gatekeeper-gateway/releases/download/v1.0.0/gatekeeper-1.0.0-windows-amd64.zip) |
-| Linux x64 | [Download ZIP](https://github.com/Nithinraj070/gatekeeper-gateway/releases/download/v1.0.0/gatekeeper-1.0.0-linux-amd64.zip) |
+| Windows x64 | [Download ZIP](https://github.com/Nithinraj070/gatekeeper-gateway/releases/download/v1.1.0/gatekeeper-1.1.0-windows-amd64.zip) |
+| Linux x64 | [Download ZIP](https://github.com/Nithinraj070/gatekeeper-gateway/releases/download/v1.1.0/gatekeeper-1.1.0-linux-amd64.zip) |
 
-[View release notes and SHA-256 checksums](https://github.com/Nithinraj070/gatekeeper-gateway/releases/tag/v1.0.0).
+[View release notes and SHA-256 checksums](https://github.com/Nithinraj070/gatekeeper-gateway/releases/tag/v1.1.0).
 No Go installation or additional runtime is required for the prebuilt demo.
 
 The stock ZIP starts one demo route. It exercises authentication, rate limits and timeouts; the two-route screenshots above use the separate [capture scenario](docs/SCREENSHOTS.md).
@@ -239,9 +239,28 @@ Enable opt-in safe policy reload with `-reload-interval 2s`.
 - [Single, dual-upstream and Docker examples](configs/)
 - [Security and deployment boundaries](docs/SECURITY.md)
 
+### Protect a real API with JWT
+
+Configure a trusted HTTPS issuer, audience and JWKS endpoint. Gatekeeper
+verifies RS256 access tokens, enforces required scopes, and refreshes signing
+keys without a restart. API-key routes remain unchanged.
+
+```json
+"jwt": {
+  "issuer": "https://issuer.example.com/",
+  "audience": "https://api.example.com",
+  "jwks_url": "https://issuer.example.com/.well-known/jwks.json",
+  "required_scopes": ["orders:read"]
+}
+```
+
+[JWT setup, security boundaries, rotation and tested refusal paths](docs/JWT.md).
+
 ## Tested, not just claimed
 
-**v1.0.0 verification**
+**v1.1 JWT tests:** real RSA signatures and HTTPS JWKS fixtures, invalid-token and scope refusal, signing-key rotation, expired-cache outage and recovery. Run `go test -v ./internal/gateway -run 'Test(JWT|JWKS)'`. See [verification](docs/JWT.md#verification).
+
+**v1.0.0 verification (historical baseline)**
 
 | Check | Result |
 | :--- | :--- |
@@ -291,7 +310,7 @@ services on loopback and sends synthetic requests only.
 
 Gatekeeper is useful today for configured HTTP(S) APIs, local integration
 testing and learning gateway internals. It intentionally does not support
-WebSocket upgrades, CONNECT tunneling, a distributed rate-limit store, OAuth
+WebSocket upgrades, CONNECT tunneling, a distributed rate-limit store, OAuth login or token issuance,
 or a full web application firewall. Admin is loopback-only; upstream services
 must still enforce application authorization. The project has not undergone
 an independent security audit.
@@ -308,7 +327,7 @@ and [contribution guide](CONTRIBUTING.md). Bug reports with reproducible example
 tests and documentation improvements are welcome.
 
 Licensed under the [MIT License](LICENSE). See [third-party notices](THIRD_PARTY_NOTICES.md)
-for the Go runtime. Unrelated to the OPA Gatekeeper project.
+for the Go runtime and JWT library. Unrelated to the OPA Gatekeeper project.
 
 <div align="center">
 <sub>Built to make gateway decisions visible, bounded and testable.</sub>

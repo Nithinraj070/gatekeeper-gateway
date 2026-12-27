@@ -26,6 +26,7 @@ def build_archive(target,version,out,goroot,temp):
     shutil.copytree(ROOT/"docs",directory/"docs")
     notices=directory/"third-party"
     notices.mkdir()
+    shutil.copy2(ROOT/"third-party/golang-jwt-LICENSE.txt",notices/"golang-jwt-LICENSE.txt")
     for file in ("LICENSE","PATENTS"):
         source=goroot/file
         if source.is_file(): shutil.copy2(source,notices/("Go-"+file+".txt"))

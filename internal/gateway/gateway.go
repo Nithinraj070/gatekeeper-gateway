@@ -29,6 +29,7 @@ type Route struct {
 	config         RouteConfig
 	timeout        time.Duration
 	keys           [][sha256.Size]byte
+	jwt            *jwtPolicy
 	limiter        *limiter
 	pool           pool
 	inflight       chan struct{}
@@ -69,11 +70,23 @@ func New(c Config, logger *slog.Logger) (*Gateway, error) {
 	}
 	g := &Gateway{config: c, edge: newLimiter(c.EdgeRate, c.MaxClients), inflight: make(chan struct{}, c.MaxInFlight), logger: logger, transport: transport, started: time.Now()}
 	g.trustedProxies, _ = parseCIDRs(c.TrustedProxyCIDRs, true)
+	keyCaches := map[string]*jwksCache{}
+	keyClient := &http.Client{Transport: transport, Timeout: 5 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	for _, rc := range c.Routes {
 		rc.Methods = append([]string(nil), rc.Methods...)
 		timeout, _ := time.ParseDuration(rc.Timeout)
 		rt := &Route{config: rc, timeout: timeout, limiter: newLimiter(rc.Rate, c.MaxClients)}
 		rt.allowedClients, _ = parseCIDRs(rc.AllowedClientCIDRs, false)
+		if rc.JWT != nil {
+			ttl, _ := time.ParseDuration(rc.JWT.CacheTTL)
+			cacheID := rc.JWT.JWKSURL + "\x00" + ttl.String()
+			cache := keyCaches[cacheID]
+			if cache == nil {
+				cache = &jwksCache{url: rc.JWT.JWKSURL, ttl: ttl, client: keyClient}
+				keyCaches[cacheID] = cache
+			}
+			rt.jwt = newJWTPolicy(*rc.JWT, cache)
+		}
 		if rc.MaxInFlight > 0 {
 			rt.inflight = make(chan struct{}, rc.MaxInFlight)
 		}
@@ -282,9 +295,11 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	if ok, retry := route.limiter.allow(ip.String(), time.Now()); !ok {
-		rateError(rw, retry, id)
-		return
+	if route.jwt == nil {
+		if ok, retry := route.limiter.allow(ip.String(), time.Now()); !ok {
+			rateError(rw, retry, id)
+			return
+		}
 	}
 	if route.inflight != nil {
 		select {
@@ -303,6 +318,21 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		rw.Header().Set("Retry-After", "1")
 		writeError(rw, http.StatusServiceUnavailable, id)
 		return
+	}
+	if route.jwt != nil {
+		if status := route.jwt.authorize(r); status != 0 {
+			if status == http.StatusUnauthorized {
+				rw.Header().Set("WWW-Authenticate", "Bearer")
+			} else if status == http.StatusServiceUnavailable {
+				rw.Header().Set("Retry-After", "5")
+			}
+			writeError(rw, status, id)
+			return
+		}
+		if ok, retry := route.limiter.allow(ip.String(), time.Now()); !ok {
+			rateError(rw, retry, id)
+			return
+		}
 	}
 	if r.ContentLength > g.config.MaxBodyBytes {
 		writeError(rw, http.StatusRequestEntityTooLarge, id)

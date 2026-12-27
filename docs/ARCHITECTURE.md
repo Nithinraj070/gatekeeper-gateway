@@ -10,9 +10,13 @@
    Select the longest matching path segment prefix. No arbitrary destination
    is constructed from request input.
 3. Enforce the configured method set and optional client CIDRs, reject upgrades and compare the required
-   X-Api-Key hash. Then spend the selected route's per-IP token.
-4. Acquire an optional route slot and global nonblocking concurrency slot. Validate and buffer the
-   bounded input body; oversized requests are rejected before upstream writes.
+   X-Api-Key hash if configured. For an API-key or public route, spend the
+   selected route's per-IP token now.
+4. Acquire an optional route slot and global nonblocking concurrency slot.
+   JWT routes acquire these slots before verifying a token so outbound key
+   fetches and signature verification are bounded. A valid token and required
+   scopes are checked before spending the route token. Then validate and buffer
+   the bounded input body; oversized requests are rejected before upstream writes.
 5. Select an eligible round-robin member, start a route deadline and forward to it through Go's
    standard-library ReverseProxy. Rebuild ordinary forwarding headers and
    remove gateway credentials. Keep normal application auth headers.
@@ -43,6 +47,17 @@
 - **Deployment:** Linux binaries and HTTP behavior verified locally; Windows
   binaries cross-built. CI defines Linux/Windows checks and container builds.
   See the security and verification documents for precise boundaries.
+
+## JWT authentication
+
+Each JWT route has an immutable issuer, audience, token type and scope policy.
+The configured HTTPS JWKS endpoint is the only public-key source. Routes with
+the same endpoint and TTL share a bounded cache in that policy generation.
+A single synchronous refresh is admitted at most once per five seconds after
+completion; other requests can use fresh known keys or fail closed. On
+expiration, the previous key set cannot authorize requests until a successful
+refresh. API-key policy is separate and is never used as JWT fallback.
+See [JWT setup and limitations](JWT.md).
 
 ## Pool and circuit isolation
 

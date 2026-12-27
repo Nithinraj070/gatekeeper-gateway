@@ -26,12 +26,11 @@ is immutable. Changes on main are development changes until tagged.
 | Workstream | Acceptance criteria |
 | --- | --- |
 | Reliability and security | Regression tests for malformed configs, interrupted responses, concurrency and reload; private reporting path; repeatable race and fuzz checks. |
-| Identity | Opt-in JWT validation against explicitly trusted issuers and keys, with audience, expiration and algorithm checks; no permissive fallback on failure. |
+| Identity | v1.1: RS256 access tokens, configured HTTPS JWKS, exact issuer and audience, expiration and route scopes. Additional token profiles require separate review. |
 | Observability | Standard tracing and actionable dashboards; no request secrets in telemetry; bounded labels and trace sampling. |
 | Multi-instance limits | Explicit consistency and failure behavior for shared quotas; tests with multiple gateways and unavailable storage. |
 
-These are proposed milestones, not an assertion of completed features or a
-delivery schedule. Keep v1's simple standalone mode usable. Evaluate dependencies
+Unshipped workstreams are proposed milestones, not a delivery schedule. Keep v1's simple standalone mode usable. Evaluate dependencies
 and security boundaries before changing the core design. Production deployment
 still requires independent review and environment-specific validation.
 

@@ -42,6 +42,7 @@ type RouteConfig struct {
 	StripPrefix        bool           `json:"strip_prefix"`
 	APIKeyEnv          string         `json:"api_key_env,omitempty"`
 	APIKeyEnvs         []string       `json:"api_key_envs,omitempty"`
+	JWT                *JWTConfig     `json:"jwt,omitempty"`
 	MaxInFlight        int            `json:"max_in_flight,omitempty"`
 	AllowedClientCIDRs []string       `json:"allowed_client_cidrs,omitempty"`
 	Methods            []string       `json:"methods,omitempty"`
@@ -129,6 +130,14 @@ func checkConfigKeys(d *json.Decoder, depth int) error {
 	if err != nil {
 		return err
 	}
+	return checkConfigToken(d, token, depth)
+}
+
+func checkConfigToken(d *json.Decoder, token json.Token, depth int) error {
+	if depth > 32 {
+		return fmt.Errorf("JSON nesting exceeds 32")
+	}
+	var err error
 	switch token {
 	case json.Delim('{'):
 		seen := map[string]bool{}
@@ -150,7 +159,18 @@ func checkConfigKeys(d *json.Decoder, depth int) error {
 				return fmt.Errorf("duplicate object key")
 			}
 			seen[key] = true
-			if err := checkConfigKeys(d, depth+1); err != nil {
+			if key == "jwt" {
+				t, err := d.Token()
+				if err != nil {
+					return err
+				}
+				if t != json.Delim('{') {
+					return fmt.Errorf("jwt must be an object when present")
+				}
+				if err := checkConfigToken(d, t, depth+1); err != nil {
+					return err
+				}
+			} else if err := checkConfigKeys(d, depth+1); err != nil {
 				return err
 			}
 		}
@@ -250,6 +270,16 @@ func (c *Config) Validate() error {
 		}
 		if r.APIKeyEnv != "" && len(r.APIKeyEnvs) > 0 || len(r.APIKeyEnvs) > 16 {
 			return fmt.Errorf("route %s: use one secret variable or up to 16 rotation variables", r.Name)
+		}
+		if r.JWT != nil {
+			if len(r.secretNames()) != 0 {
+				return fmt.Errorf("route %s: jwt and API-key authentication are mutually exclusive", r.Name)
+			}
+			verified, err := r.JWT.validated()
+			if err != nil {
+				return fmt.Errorf("route %s: %w", r.Name, err)
+			}
+			r.JWT = verified
 		}
 		seenSecrets := map[string]bool{}
 		for _, env := range r.secretNames() {
