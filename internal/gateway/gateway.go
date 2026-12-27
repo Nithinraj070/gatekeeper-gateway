@@ -119,6 +119,9 @@ func New(c Config, logger *slog.Logger) (*Gateway, error) {
 				ModifyResponse: func(resp *http.Response) error {
 					resp.Header.Del("X-Request-ID")
 					resp.Header.Del("X-Api-Key")
+					if outcome, ok := resp.Request.Context().Value(transferKey{}).(*transferOutcome); ok {
+						resp.Body = observedBody{resp.Body, outcome}
+					}
 					return nil
 				},
 				ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
@@ -145,6 +148,24 @@ func (g *Gateway) Close() {
 		g.healthWG.Wait()
 	}
 	g.transport.CloseIdleConnections()
+}
+
+// transferOutcome records upstream body-read failures separately from
+// downstream write failures. A response may have already sent its status.
+type transferOutcome struct{ readFailed bool }
+type transferKey struct{}
+
+type observedBody struct {
+	io.ReadCloser
+	outcome *transferOutcome
+}
+
+func (b observedBody) Read(p []byte) (int, error) {
+	n, err := b.ReadCloser.Read(p)
+	if err != nil && err != io.EOF {
+		b.outcome.readFailed = true
+	}
+	return n, err
 }
 
 type idKey struct{}
@@ -318,8 +339,14 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	upstreamIndex = l.endpoint.index
+	outcome := &transferOutcome{}
+	ctx = context.WithValue(ctx, transferKey{}, outcome)
 	defer func() {
-		l.finish(time.Now(), rw.status >= 200 && rw.status < 500, r.Context().Err() == nil && rw.status != 0)
+		// A truncated upstream body or upstream deadline is a failed
+		// exchange even if a 2xx status has already reached the client.
+		// A client disconnect is not evidence of an unhealthy upstream.
+		failed := outcome.readFailed || (rw.status == 0 && errors.Is(ctx.Err(), context.DeadlineExceeded))
+		l.finish(time.Now(), !failed && rw.status >= 200 && rw.status < 500, r.Context().Err() == nil && (rw.status != 0 || failed))
 	}()
 	l.endpoint.proxy.ServeHTTP(rw, r.WithContext(ctx))
 }

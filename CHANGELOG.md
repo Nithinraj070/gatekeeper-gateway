@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- Reject duplicate JSON object keys, noncanonical field names and excessive nesting during config validation. Use documented lowercase keys.
+- Count upstream body read failures as failed circuit-breaker outcomes, even if response headers were already sent.
+- Add local failure/recovery regression coverage and configuration fuzzing.
+- Document the compatibility policy and staged roadmap.
+
 ## 1.0.0
 
 - Complete the defined v1 scope, with portable Linux/Windows release artifacts, checksums, license notices, reproducible smoke tests and a bounded benchmark.

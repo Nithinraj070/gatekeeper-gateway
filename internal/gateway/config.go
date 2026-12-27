@@ -102,6 +102,9 @@ func ReadConfigSnapshot(filename string) (Config, [sha256.Size]byte, error) {
 	if len(data) > 1<<20 {
 		return Config{}, sum, fmt.Errorf("config: exceeds 1 MiB")
 	}
+	if err := checkConfigKeys(json.NewDecoder(bytes.NewReader(data)), 0); err != nil {
+		return Config{}, sum, fmt.Errorf("config: %w", err)
+	}
 	d := json.NewDecoder(bytes.NewReader(data))
 	d.DisallowUnknownFields()
 	var c Config
@@ -113,6 +116,54 @@ func ReadConfigSnapshot(filename string) (Config, [sha256.Size]byte, error) {
 		return c, sum, fmt.Errorf("config: expected one JSON object")
 	}
 	return c, sum, c.Validate()
+}
+
+// checkConfigKeys rejects ambiguous JSON object keys before decoding into a
+// struct. encoding/json otherwise accepts duplicate and case-insensitive keys.
+// Bound nesting independently of the decoder's own maximum.
+func checkConfigKeys(d *json.Decoder, depth int) error {
+	if depth > 32 {
+		return fmt.Errorf("JSON nesting exceeds 32")
+	}
+	token, err := d.Token()
+	if err != nil {
+		return err
+	}
+	switch token {
+	case json.Delim('{'):
+		seen := map[string]bool{}
+		for d.More() {
+			keyToken, err := d.Token()
+			if err != nil {
+				return err
+			}
+			key, ok := keyToken.(string)
+			if !ok || key == "" {
+				return fmt.Errorf("invalid object key")
+			}
+			for _, ch := range key {
+				if !((ch >= 'a' && ch <= 'z') || ch == '_') {
+					return fmt.Errorf("object keys must use lowercase ASCII letters and underscores")
+				}
+			}
+			if seen[key] {
+				return fmt.Errorf("duplicate object key")
+			}
+			seen[key] = true
+			if err := checkConfigKeys(d, depth+1); err != nil {
+				return err
+			}
+		}
+		_, err = d.Token()
+	case json.Delim('['):
+		for d.More() {
+			if err := checkConfigKeys(d, depth+1); err != nil {
+				return err
+			}
+		}
+		_, err = d.Token()
+	}
+	return err
 }
 
 func (c *Config) Validate() error {

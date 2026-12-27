@@ -79,6 +79,8 @@ come from the same running gateway, before and after a real failure.
 [View release notes and SHA-256 checksums](https://github.com/Nithinraj070/gatekeeper-gateway/releases/tag/v1.0.0).
 No Go installation or additional runtime is required for the prebuilt demo.
 
+The stock ZIP starts one demo route. It exercises authentication, rate limits and timeouts; the two-route screenshots above use the separate [capture scenario](docs/SCREENSHOTS.md).
+
 Extract the ZIP and open two terminals in the extracted folder.
 
 ### Windows (PowerShell)
@@ -298,6 +300,8 @@ Future work: distributed coordination, authenticated remote administration,
 state-preserving reload and additional load-balancing policies.
 
 ## Contributing
+
+Read the [roadmap and compatibility policy](docs/ROADMAP.md) for planned improvements and supported interfaces.
 
 Start with the [architecture](docs/ARCHITECTURE.md), [configuration](docs/CONFIGURATION.md)
 and [contribution guide](CONTRIBUTING.md). Bug reports with reproducible examples,

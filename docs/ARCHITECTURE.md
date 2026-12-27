@@ -52,7 +52,11 @@ late completions from an earlier state cannot clear a newly opened circuit. A
 single half-open request is admitted after cooldown. Active health checks are
 cancellable, never follow redirects, and start in the unverified/unavailable state.
 When every endpoint is unavailable the gateway returns 503; it does not send the
-same request to a second endpoint after a failure.
+same request to a second endpoint after a failure. An upstream response that
+terminates prematurely counts as a failed upstream outcome, even when the
+client has already received a 2xx status. The gateway cannot change a status
+already sent; the client sees an interrupted body. Client cancellation alone
+does not count against the upstream.
 
 ## Configuration generations
 

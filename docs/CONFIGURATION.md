@@ -1,7 +1,8 @@
 # Gatekeeper configuration
 
-All top-level keys are optional except a nonempty routes list. Unknown keys
-are rejected. Defaults: public 127.0.0.1:8080, admin 127.0.0.1:9090, 1 MiB body,
+All top-level keys are optional except a nonempty routes list. Unknown keys, duplicate keys (including nested objects), noncanonical key
+spelling, and excessive nesting are rejected on current main. Use the exact
+lowercase snake_case keys shown here. Defaults: public 127.0.0.1:8080, admin 127.0.0.1:9090, 1 MiB body,
 64 concurrent upstream requests, 4096 client buckets per limiter, edge 100/s
 with burst 200. Body size and concurrency have explicit bounded maxima; the
 product may not exceed 512 MiB of raw input bytes.
@@ -27,7 +28,7 @@ when balancing multiple endpoints. `health` is optional: set an absolute
 read-only health path, interval (1s–5m), timeout and healthy/unhealthy thresholds.
 Endpoints are not eligible until they satisfy the first health checks; redirects
 are not followed. `breaker` is optional: failure_threshold (1–100) and cooldown
-(100ms–5m). A 5xx/transport failure counts; after cooldown one half-open probe is
+(100ms–5m). A 5xx/transport failure counts, including an upstream body read failure after headers have been sent; after cooldown one half-open probe is
 admitted. No replay of an already selected request to another backend.
 
 `api_key_envs` accepts up to 16 environment variable names instead of
