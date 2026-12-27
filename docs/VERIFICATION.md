@@ -16,7 +16,7 @@ SHA-256 checksum.
 | Binary smoke | Passed: config validation, 401 auth, forwarding, echo, 413 body limit, 504 timeout, 429 quota, metrics, admin assets, invalid-reload retention and valid-reload switch |
 | Reliability, identity and observability | Tests cover round-robin, health exclusion/recovery, no health redirect following, circuit generations and half-open lease, key rotation, route isolation, trusted-proxy chain, readiness and histogram accounting |
 | Windows amd64 release builds | Cross-compiled successfully locally; native Windows source and CLI smoke additionally executed on hosted CI |
-| Dashboard JS syntax and HTTP delivery | Passed; visual render not independently verified because the cloud browser could not access the project's loopback listener |
+| Dashboard JS syntax and HTTP delivery | Passed; later Chromium capture verified visual rendering, live polling, and circuit-open state against actual local v1.0.0 binaries (see SCREENSHOTS.md) |
 | Benchmarks | 6,000 synthetic measured requests succeeded; see BENCHMARK.md for workload and limitations |
 | Release archive creation and checksums | Build/package script tested, ZIP CRCs and SHA256SUMS verified |
 

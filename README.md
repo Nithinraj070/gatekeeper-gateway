@@ -1,221 +1,311 @@
+<div align="center">
+
+<img src="docs/assets/gatekeeper-mark.svg" alt="Gatekeeper shield" width="88">
+
 # Gatekeeper Gateway
 
+**Protect your APIs. Control traffic. See what happens.**
+
+A self-hosted HTTP(S) API gateway written in Go. Put one policy-enforcement
+layer in front of your backend services, with no operational cloud dependency
+and no third-party Go modules.
+
+[![Release](https://img.shields.io/github/v/release/Nithinraj070/gatekeeper-gateway?style=flat-square&color=16836c)](https://github.com/Nithinraj070/gatekeeper-gateway/releases/latest)
 [![CI](https://github.com/Nithinraj070/gatekeeper-gateway/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/Nithinraj070/gatekeeper-gateway/actions/workflows/ci.yml)
+[![MIT License](https://img.shields.io/badge/license-MIT-16836c?style=flat-square)](LICENSE)
+[![Go](https://img.shields.io/badge/Go-1.27%20tested-00ADD8?style=flat-square&logo=go&logoColor=white)](go.mod)
+[![Platforms](https://img.shields.io/badge/platforms-Windows%20%7C%20Linux-425a70?style=flat-square)](https://github.com/Nithinraj070/gatekeeper-gateway/releases/latest)
 
-A focused, dependency-free Go HTTP API gateway with explicit route policies,
-bounded resource usage and explainable request outcomes.
+[**Download**](https://github.com/Nithinraj070/gatekeeper-gateway/releases/latest) · [Run the demo](#run-the-demo) · [Features](#what-gatekeeper-does) · [Architecture](#architecture) · [Verification](#tested-not-just-claimed)
 
-**Status:** v1.0.0 release for the defined single-process HTTP gateway scope. This is a working, tested gateway, not a certified production security appliance. It is unrelated to the OPA Gatekeeper project.
+</div>
 
-## What it does
+---
 
-- Segment-aware, longest-prefix routing to explicitly configured HTTP(S) upstreams.
-- Optional removal of the matched prefix and support for upstream base paths.
-- Round-robin upstream pools, optional active health probes and per-endpoint circuit breakers; subsequent requests avoid unavailable endpoints without gateway-level replay.
-- Optional inbound TLS 1.2+ and multiple environment-backed API keys for rotation.
-- Optional trusted proxy CIDRs and route-level client CIDR allowlists with spoof-resistant forwarding.
-- Optional per-route concurrency caps in addition to the global admission limit.
-- Per-route allowed methods and optional API-key authentication; secrets come from
-  environment variables rather than configuration files.
-- Global and per-route per-source-IP token buckets with bounded client state,
-  burst control and HTTP 429 responses with Retry-After.
-- Admission control, bounded request bodies, upstream deadlines and clear 502/504 errors.
-- Request IDs and structured access logs: route, upstream index, method, status, duration, response
-  bytes; no query, body, API key, or authorization values.
-- Live local dashboard, liveness/readiness endpoints and Prometheus-compatible counters, per-upstream outcomes and latency histograms on a separate
-  loopback listener.
-- Configuration validation, optional atomic policy reload, graceful shutdown, sample service, Docker recipe,
-  integration tests and cross-platform build workflow.
+<p align="center">
+  <img src="docs/assets/dashboard-live.png" alt="Gatekeeper live dashboard showing actual API traffic, denied requests, and available upstreams" width="100%">
+</p>
+
+<p align="center"><sub>Actual v1.0.0 dashboard, captured after sending real HTTP requests to disposable local demo services. No mock counters or fabricated traffic.</sub></p>
+
+## Why Gatekeeper?
+
+When an API starts receiving traffic, its backend shouldn't have to implement the
+same routing, authentication, rate limits and failure handling in every service.
+Gatekeeper centralizes these policies in a single Go binary, while keeping
+the upstream application responsible for its own business logic.
+
+- **Control access:** check API keys, client networks and permitted HTTP methods before requests reach your services.
+- **Contain failures:** distribute requests across healthy upstreams, cap concurrency, enforce timeouts and avoid already-failing endpoints.
+- **Know what's happening:** follow request IDs, structured logs, route availability, latency histograms and a live local dashboard.
+- **Stay in control:** configure it with JSON, run it locally or in Docker, and replace valid route policies without interrupting in-flight requests.
+
+Gatekeeper is a focused, tested single-process gateway, not a replacement for a
+full enterprise service mesh or a certified security appliance.
+
+## What Gatekeeper does
+
+| Capability | What's implemented |
+| :--- | :--- |
+| Routing | Longest-prefix, segment-aware routes; optional prefix stripping; fixed HTTP(S) upstreams |
+| Authentication | Environment-backed API keys, multiple valid keys for rotation, method and client CIDR policies |
+| Rate limiting | Global and per-route token buckets, bounded client maps, HTTP 429 with retry hints |
+| Load balancing | Round-robin pools of up to 16 upstreams per route |
+| Resilience | Health probes, circuit breakers, per-route and global concurrency caps, body limits, deadlines |
+| TLS & identity | Optional inbound TLS 1.2+, validated outbound certificates, explicit trusted-proxy CIDRs |
+| Safe reload | Invalid config stays rejected; in-flight requests keep their original policy generation |
+| Observability | Generated request IDs, JSON logs, Prometheus metrics, liveness/readiness endpoints and embedded dashboard |
+
+### See a real upstream failure
+<p align="center">
+  <img src="docs/assets/dashboard-circuit-open.png" alt="Actual dashboard after the orders upstream times out: orders has zero of one available upstreams, while catalog remains two of two available" width="100%">
+</p>
+
+The synthetic orders endpoint exceeded its deadline, opening its configured
+circuit breaker. The dashboard shows **0/1 orders upstreams available** and eight
+5xx responses, while the catalog pool remains **2/2 available**. These screenshots
+come from the same running gateway, before and after a real failure.
+[Reproduce the capture](docs/SCREENSHOTS.md).
+
+## Run the demo
+
+### Download a ready-to-run binary
+
+| Platform | Release package |
+| :--- | :--- |
+| Windows x64 | [Download ZIP](https://github.com/Nithinraj070/gatekeeper-gateway/releases/download/v1.0.0/gatekeeper-1.0.0-windows-amd64.zip) |
+| Linux x64 | [Download ZIP](https://github.com/Nithinraj070/gatekeeper-gateway/releases/download/v1.0.0/gatekeeper-1.0.0-linux-amd64.zip) |
+
+[View release notes and SHA-256 checksums](https://github.com/Nithinraj070/gatekeeper-gateway/releases/tag/v1.0.0).
+No Go installation or additional runtime is required for the prebuilt demo.
+
+Extract the ZIP and open two terminals in the extracted folder.
+
+### Windows (PowerShell)
+
+Terminal 1: start the example backend.
+
+```powershell
+.\demo.exe
+```
+
+Terminal 2: start Gatekeeper.
+
+```powershell
+$env:GATEKEEPER_DEMO_KEY = "local-demo-key-not-for-production"
+.\gatekeeper.exe -config configs/gatekeeper.json
+```
+
+<details>
+<summary><b>Linux</b></summary>
+
+Terminal 1:
+
+```bash
+chmod +x demo gatekeeper
+./demo
+```
+
+Terminal 2:
+
+```bash
+export GATEKEEPER_DEMO_KEY="local-demo-key-not-for-production"
+./gatekeeper -config configs/gatekeeper.json
+```
+
+</details>
+
+Open the local dashboard: **http://127.0.0.1:9090/**
+
+Use a third terminal to send real requests (use `curl.exe` on Windows):
+
+```bash
+# Missing key: 401 Unauthorized
+curl -i http://127.0.0.1:8080/api/hello
+
+# Correct key: 200 OK
+curl -i -H "X-Api-Key: local-demo-key-not-for-production" http://127.0.0.1:8080/api/hello
+
+# Slow upstream: 504 Gateway Timeout
+curl -i -H "X-Api-Key: local-demo-key-not-for-production" http://127.0.0.1:8080/api/slow
+```
+
+Watch the dashboard counters update. Send several authenticated calls in quick
+succession to reach the token bucket limit and see a 429 response. Wait for tokens
+to refill before repeating a timed-out request.
+
+> The example key is publicly documented and is **only** for this loopback demo.
+> Use unique high-entropy secrets and TLS for real deployments.
+
+### Run from source or Docker
+
+<details>
+<summary><b>From source (Go 1.27.x recommended)</b></summary>
+
+```bash
+git clone https://github.com/Nithinraj070/gatekeeper-gateway.git
+cd gatekeeper-gateway
+go run ./cmd/demo
+```
+
+In another terminal, set `GATEKEEPER_DEMO_KEY` as shown above and run:
+
+```bash
+go run ./cmd/gatekeeper -config configs/gatekeeper.json -check
+go run ./cmd/gatekeeper -config configs/gatekeeper.json
+```
+
+</details>
+
+<details>
+<summary><b>Docker Compose: two upstream instances</b></summary>
+
+Clone the source, set `GATEKEEPER_DEMO_KEY` in your shell and run:
+
+```bash
+docker compose up --build
+```
+
+The gateway exposes port 8080 on host loopback only. The two demo backends stay
+on a private Compose network; successful responses show which instance handled
+each request. Admin endpoints are intentionally not exposed from the container.
+
+</details>
 
 ## Architecture
 
 ```mermaid
 flowchart LR
-  C[HTTP client] --> E[Edge token bucket]
-  E --> R[Longest-prefix route]
-  R --> A[Method and API-key check]
-  A --> L[Route token bucket]
-  L --> B[Concurrency and body limits]
-  B --> P[Deadline-bound reverse proxy]
-  P --> U[Configured upstream]
-  P --> O[Request ID, logs, counters]
-  O --> M[Loopback admin port]
+    C["Client"] --> E["Edge rate limit"]
+    E --> R["Route match"]
+    R --> A["Method / IP / key policy"]
+    A --> L["Route quota + admission"]
+    L --> P["Deadline-bound proxy"]
+    P --> S{"Eligible upstream pool"}
+    S --> U1["Service A"]
+    S --> U2["Service B"]
+    H["Health probes + circuit state"] -.-> S
+    P -.-> O["Request logs + metrics"]
+    O --> D["Local admin dashboard"]
 ```
 
-## Downloads
+Policy decisions happen before forwarding. Each selected upstream has its own
+health and circuit state; a failed request is not blindly replayed to another
+backend. The optional local watcher atomically switches validated policy
+generations and retires the old generation after active requests finish.
 
-See [GitHub Releases](https://github.com/Nithinraj070/gatekeeper-gateway/releases) for Linux and Windows amd64 ZIP archives and SHA256SUMS.txt. Extract the archive and follow QUICKSTART.txt; Go is not needed to run the prebuilt binaries.
+[Read the engineering decisions](docs/ARCHITECTURE.md).
 
-## Quick start (local)
+## Configure a route
 
-Install Go 1.27.x. The code targets Go 1.23 language features; the current test
-matrix uses Go 1.27.5/1.27.x. No third-party Go modules are required.
+Gatekeeper uses a strict JSON config file. The following example protects an
+API served by two local instances:
 
-Clone or extract this repository, then open two terminals at its root.
-
-Terminal 1:
-
-```sh
-go run ./cmd/demo
+```json
+{
+  "listen": "127.0.0.1:8080",
+  "admin_listen": "127.0.0.1:9090",
+  "routes": [
+    {
+      "name": "catalog",
+      "prefix": "/api",
+      "upstreams": [
+        "http://127.0.0.1:8081",
+        "http://127.0.0.1:8082"
+      ],
+      "strip_prefix": true,
+      "api_key_env": "GATEKEEPER_DEMO_KEY",
+      "methods": ["GET", "POST"],
+      "timeout": "2s",
+      "rate": {"per_second": 5, "burst": 10},
+      "health": {"path": "/healthz", "interval": "2s", "timeout": "500ms"},
+      "breaker": {"failure_threshold": 3, "cooldown": "5s"}
+    }
+  ]
+}
 ```
 
-Terminal 2 (macOS/Linux):
+Validate a configuration before running (assuming the executable is on your PATH):
 
-```sh
-export GATEKEEPER_DEMO_KEY="local-demo-key-not-for-production"
-go run ./cmd/gatekeeper -config configs/gatekeeper.json -check
-go run ./cmd/gatekeeper -config configs/gatekeeper.json
+```bash
+gatekeeper -config configs/gatekeeper.json -check
 ```
 
-Windows PowerShell, terminal 2:
+Enable opt-in safe policy reload with `-reload-interval 2s`.
 
-```powershell
-$env:GATEKEEPER_DEMO_KEY = "local-demo-key-not-for-production"
-go run ./cmd/gatekeeper -config configs/gatekeeper.json -check
-go run ./cmd/gatekeeper -config configs/gatekeeper.json
-```
+- [Full configuration reference](docs/CONFIGURATION.md)
+- [Single, dual-upstream and Docker examples](configs/)
+- [Security and deployment boundaries](docs/SECURITY.md)
 
-Run a request from a third terminal using the same synthetic demo key (for local testing only; never use it in production):
+## Tested, not just claimed
 
-```sh
-curl -i http://127.0.0.1:8080/api/hello
-curl -i -H "X-Api-Key: local-demo-key-not-for-production" http://127.0.0.1:8080/api/hello
-curl -i -H "X-Api-Key: local-demo-key-not-for-production" http://127.0.0.1:8080/api/slow
-curl http://127.0.0.1:9090/metrics
-```
+**v1.0.0 verification**
 
-For PowerShell use `curl.exe`. Open [the local dashboard](http://127.0.0.1:9090/) in your browser to see request counts update. Expected outcomes: 401, 200, 504 and
-the metrics exposition. Send five quick authenticated requests to see the
-burst limit (four immediately available tokens at the start; refill is time-based).
+| Check | Result |
+| :--- | :--- |
+| Go tests | 27 top-level tests plus subtests |
+| Gateway package statement coverage | 91.7% |
+| Race detector | Passed |
+| Native Windows and Linux integration | Passed |
+| HTTP and certificate-validated HTTPS | Passed |
+| Two-backend Docker load balancing | Passed |
+| Linux and Windows ZIP packages | Generated and checksum-verified |
+| Browser dashboard | Real Chromium render, live polling and both route states verified |
 
-### Docker
+[CI run](https://github.com/Nithinraj070/gatekeeper-gateway/actions/runs/52007962193) ·
+[Release validation](https://github.com/Nithinraj070/gatekeeper-gateway/actions/runs/52008252996) ·
+[Full verification record](docs/VERIFICATION.md)
 
-From the repository root, set GATEKEEPER_DEMO_KEY in the shell to a local test key, then:
+### Local performance baseline
 
-```sh
-docker compose up --build
-```
+In three alternating loopback trials, 1,000 direct and 1,000 gateway requests
+per trial completed successfully using 16 concurrent clients.
 
-The gateway binds only to host loopback port 8080. Two demo upstreams are on the private Compose network; responses expose the demo instance name so round-robin balancing is visible. The admin listener and dashboard are deliberately not published. On a non-container local run, `/healthz` checks process liveness, `/readyz` checks route eligibility (not connectivity for unprobed endpoints), and `/metrics` exposes counters.
-Docker is an additional packaging path; see verification status for local
-container-test coverage.
+| Through the gateway | Median of three trials |
+| :--- | ---: |
+| Throughput | 1,254.7 requests/s |
+| p50 request latency | 9.181 ms |
+| p95 request latency | 24.564 ms |
 
-## Configuration
+Those measurements include application, client and network overhead on one
+machine. They are **not** a production capacity or universal latency claim.
+[See results, methodology and reproduction commands](docs/BENCHMARK.md).
 
-All top-level keys are optional except a nonempty routes list. Unknown keys
-are rejected. Defaults: public 127.0.0.1:8080, admin 127.0.0.1:9090, 1 MiB body,
-64 concurrent upstream requests, 4096 client buckets per limiter, edge 100/s
-with burst 200. Body size and concurrency have explicit bounded maxima; the
-product may not exceed 512 MiB of raw input bytes.
+### Run the checks yourself
 
-| Route key | Meaning |
-| --- | --- |
-| name | Unique identifier used as a bounded metrics label |
-| prefix | Unique absolute path prefix, matched on segment boundaries |
-| upstream | Fixed HTTP or HTTPS URL, optionally with a base path |
-| strip_prefix | Remove matched route prefix before forwarding |
-| api_key_env | Optional environment variable containing a key (minimum 16 bytes; use 32 random bytes or more) |
-| methods | Allowed subset of GET, HEAD, POST, PUT, PATCH, DELETE, OPTIONS; all listed if omitted |
-| timeout | Deadline for upstream operation, default 10s; 100ms–120s |
-| rate | Token bucket per source IP, {per_second, burst}; omitted or both zero disables route bucket |
-
-Example configurations are in [configs](configs/), including `ha-demo.json` for
-two demo instances on ports 8081 and 8082. Start the second with
-`go run ./cmd/demo -listen 127.0.0.1:8082 -name demo-b` and the first with
-`-name demo-a`, then run Gatekeeper against the HA configuration.
-
-Use `upstreams` (array of 1–16 absolute HTTP(S) URLs) instead of `upstream`
-when balancing multiple endpoints. `health` is optional: set an absolute
-read-only health path, interval (1s–5m), timeout and healthy/unhealthy thresholds.
-Endpoints are not eligible until they satisfy the first health checks; redirects
-are not followed. `breaker` is optional: failure_threshold (1–100) and cooldown
-(100ms–5m). A 5xx/transport failure counts; after cooldown one half-open probe is
-admitted. No replay of an already selected request to another backend.
-
-`api_key_envs` accepts up to 16 environment variable names instead of
-`api_key_env`. Set old and new keys together, restart, move clients to the new key,
-then remove the old variable and restart. Each protected route also accepts
-`max_in_flight` up to the global limit. A route can optionally restrict the effective client IP using
-`allowed_client_cidrs` (list of canonical CIDR ranges).
-
-For HTTPS on the public listener, configure
-`"tls": {"cert_file": "/path/cert.pem", "key_file": "/path/key.pem"}`.
-Use a valid certificate from your deployment environment and never commit its
-private key. Admin remains HTTP on loopback. Certificate/key validation is
-included in `-check`.
-
-Enable optional safe policy reload with `-reload-interval 2s`. Gatekeeper polls
-the local JSON file, retains the last valid policy if a revision is invalid, and
-swaps only after validation. In-flight requests keep their old policy. Listener
-addresses and TLS certificate configuration require restart; counters, limiter
-state and active health verification restart at reload. Newly checked pools may
-briefly return 503 until their first successful probes.
-
- Routing rejects ambiguous
-paths (dot segments, duplicate slashes, semicolons, double encoding, and
-noncanonical escapes) and malformed query strings. It does not forward absolute
-proxy-form requests, WebSocket upgrades, CONNECT or arbitrary schemes.
-
-## Security model and limitations
-
-Read [docs/SECURITY.md](docs/SECURITY.md) before deploying to a network beyond
-your machine. Key points:
-
-- Configuration is trusted administrator input; never expose configuration editing
-  to untrusted users. Fixed upstreams avoid request-driven destination selection.
-- Inbound traffic defaults to HTTP; optional TLS uses administrator-provided
-  certificates. Do not expose API keys over cleartext networks.
-- Source identity is the socket IP by default. You can explicitly configure
-  `trusted_proxy_cidrs` for your own immediate proxies that append verified
-  client addresses to X-Forwarded-For. The gateway walks from the nearest hop
-  and reconstructs a single effective client IP. Never trust a broad or user-controlled
-  network. Behind an unconfigured proxy, its clients share one limit bucket.
-- Authentication uses one or more shared secrets per protected route, not OAuth,
-  user management or authorization for upstream resources.
-- No gateway-level request replay/failover retry. Go’s HTTP transport can retry
-  certain idempotent requests on failed reused connections; application mutations
-  still require explicit idempotency guarantees.
-- Rate limits and metrics reset on restart; no distributed rate-limit store.
-- Request bodies are buffered up to the configured limit before forwarding.
-  Response streaming is best effort within the server deadline; once response
-  headers have been sent, a timeout may truncate the body instead of returning 504.
-- When the client-map limit is reached, unknown clients receive 429 rather than
-  evicting active limited clients. This is bounded-state protection, not DDoS mitigation.
-- The gateway trusts its configured upstreams and is not a WAF. Upstream
-  applications still need their own validation, authentication as applicable,
-  and permission checks.
-
-## Development
-
-```sh
+```bash
+go vet ./...
 go test ./...
 go test -race ./...
-go vet ./...
 go build -o bin/gatekeeper ./cmd/gatekeeper
 go build -o bin/demo ./cmd/demo
 python3 scripts/smoke.py --gateway bin/gatekeeper --demo bin/demo
 ```
 
-On Windows use `.exe` filenames for the two build outputs. The smoke test uses
-only loopback ports and synthetic requests. See [docs/VERIFICATION.md](docs/VERIFICATION.md)
-for the actual recorded checks and limitations.
+On Windows, add `.exe` to the binary paths. The smoke test starts disposable
+services on loopback and sends synthetic requests only.
 
-## Benchmark
+## Boundaries & roadmap
 
-Run the bounded synthetic benchmark after building both binaries:
+Gatekeeper is useful today for configured HTTP(S) APIs, local integration
+testing and learning gateway internals. It intentionally does not support
+WebSocket upgrades, CONNECT tunneling, a distributed rate-limit store, OAuth
+or a full web application firewall. Admin is loopback-only; upstream services
+must still enforce application authorization. The project has not undergone
+an independent security audit.
 
-```sh
-python3 scripts/benchmark.py --gateway bin/gatekeeper --demo bin/demo
-```
+Future work: distributed coordination, authenticated remote administration,
+state-preserving reload and additional load-balancing policies.
 
-The script starts disposable loopback services, compares direct and proxied requests and reports latency and throughput. It is not a production load test. See [recorded results](docs/BENCHMARK.md).
+## Contributing
 
-## Roadmap
+Start with the [architecture](docs/ARCHITECTURE.md), [configuration](docs/CONFIGURATION.md)
+and [contribution guide](CONTRIBUTING.md). Bug reports with reproducible examples,
+tests and documentation improvements are welcome.
 
-- Benchmark representative workloads and document memory/latency tradeoffs.
-- Authenticated remote administration and a production deployment profile.
-- Distributed quotas and state-preserving configuration reload.
-- Richer telemetry and configurable load-balancing strategies.
+Licensed under the [MIT License](LICENSE). See [third-party notices](THIRD_PARTY_NOTICES.md)
+for the Go runtime. Unrelated to the OPA Gatekeeper project.
 
-Contributions should include tests, documentation and a clearly defined threat
-model. See [CONTRIBUTING.md](CONTRIBUTING.md) and the [architecture decisions](docs/ARCHITECTURE.md). MIT-licensed; see [third-party notices](THIRD_PARTY_NOTICES.md).
+<div align="center">
+<sub>Built to make gateway decisions visible, bounded and testable.</sub>
+</div>

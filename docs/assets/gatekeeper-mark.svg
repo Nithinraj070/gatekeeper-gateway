@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128" role="img" aria-label="Gatekeeper shield">
+  <rect x="5" y="5" width="118" height="118" rx="28" fill="#0b1418" stroke="#2a4544" stroke-width="2"/>
+  <path d="M64 20 99 34v24c0 26-14 42-35 51-21-9-35-25-35-51V34Z" fill="#162f2c" stroke="#7be9c4" stroke-width="3" stroke-linejoin="round"/>
+  <path d="M78 48a20 20 0 1 0 0 32V66H64" fill="none" stroke="#7be9c4" stroke-width="8" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>
